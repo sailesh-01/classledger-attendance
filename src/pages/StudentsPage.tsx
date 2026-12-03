@@ -1,5 +1,6 @@
 import { Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { ModalPortal } from '../components/ModalPortal';
 import type { Batch, Student } from '../types/attendance';
 import { type StudentFormErrors, validateStudentForm } from '../utils/validation';
 
@@ -228,7 +229,7 @@ export function StudentsPage({
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label htmlFor="student-phone" className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                Student phone *
+                Student phone (optional)
               </label>
               <input
                 id="student-phone"
@@ -245,7 +246,7 @@ export function StudentsPage({
 
             <div>
               <label htmlFor="parent-phone" className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                Parent&apos;s phone *
+                Parent&apos;s phone (optional)
               </label>
               <input
                 id="parent-phone"
@@ -296,11 +297,14 @@ export function StudentsPage({
                   {student.name}
                 </p>
                 <p className="mt-0.5 text-xs text-[var(--text-secondary)] tabular-nums">
-                  {batchMap.get(student.batchId) ?? 'Unknown batch'} · {student.phone}
+                  {batchMap.get(student.batchId) ?? 'Unknown batch'}
+                  {student.phone ? ` · ${student.phone}` : ''}
                 </p>
-                <p className="text-xs text-[var(--text-secondary)] tabular-nums">
-                  Parent: {student.parentPhone}
-                </p>
+                {student.parentPhone && (
+                  <p className="text-xs text-[var(--text-secondary)] tabular-nums">
+                    Parent: {student.parentPhone}
+                  </p>
+                )}
               </div>
 
               <div className="flex items-center gap-1">
@@ -328,12 +332,13 @@ export function StudentsPage({
 
       {/* Confirm Delete Student Dialog */}
       {confirmDeleteStudent && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="confirm-delete-title"
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-4 sm:items-center"
-        >
+        <ModalPortal>
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="confirm-delete-title"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 pb-[max(72px,env(safe-area-inset-bottom))]"
+          >
           <div className="w-full max-w-sm rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 shadow-xl">
             <h3 id="confirm-delete-title" className="text-base font-semibold text-[var(--text-primary)]">
               Delete student?
@@ -366,6 +371,7 @@ export function StudentsPage({
             </div>
           </div>
         </div>
+        </ModalPortal>
       )}
     </div>
   );

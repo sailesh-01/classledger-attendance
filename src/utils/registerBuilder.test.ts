@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { AttendanceRecord, Batch, Student } from '../types/attendance';
-import { buildRegisterPages, toRegister2DArray } from './registerBuilder';
+import {
+  buildCombinedRegisterPages,
+  buildRegisterPages,
+  toRegister2DArray,
+} from './registerBuilder';
 
 const batch: Batch = {
   id: 'b1',
@@ -114,5 +118,103 @@ describe('registerBuilder', () => {
     expect(grid[2][1]).toBe('Name of Student');
     expect(grid[3][2]).toBe('T'); // Dec 1 2026 is Tuesday
     expect(grid[grid.length - 1][0]).toContain("Teacher's signature:");
+  });
+
+  it('builds combined register with natural class sort, per-row grey days, extra classes, and blank summary totals', () => {
+    const class10: Batch = {
+      id: 'b10',
+      name: 'Class 10',
+      timing: '5:00 PM',
+      days: ['Tue', 'Thu'],
+      createdAt: '',
+    };
+    const class2: Batch = {
+      id: 'b2',
+      name: 'Class 2',
+      timing: '6:00 PM',
+      days: ['Mon', 'Wed'],
+      createdAt: '',
+    };
+
+    const mixedStudents: Student[] = [
+      { id: 's10', name: 'Aarav', phone: '', parentPhone: '', batchId: 'b10', createdAt: '' },
+      { id: 's2b', name: 'Zoya', phone: '', parentPhone: '', batchId: 'b2', createdAt: '' },
+      { id: 's2a', name: 'Kabir', phone: '', parentPhone: '', batchId: 'b2', createdAt: '' },
+    ];
+
+    // 2026-12-01 = Tue (Class 10 scheduled; Class 2 not scheduled)
+    // 2026-12-02 = Wed (Class 2 scheduled; Class 10 extra class with saved record!)
+    const mixedRecords: AttendanceRecord[] = [
+      { id: 'r1', date: '2026-12-01', batchId: 'b10', entries: { s10: 'present' }, updatedAt: '' },
+      { id: 'r2', date: '2026-12-02', batchId: 'b2', entries: { s2a: 'present', s2b: 'absent' }, updatedAt: '' },
+      { id: 'r3', date: '2026-12-02', batchId: 'b10', entries: { s10: 'absent' }, updatedAt: '' },
+    ];
+
+    const pages = buildCombinedRegisterPages({
+      batches: [class10, class2],
+      students: mixedStudents,
+      records: mixedRecords,
+      startDate: '2026-12-01',
+      endDate: '2026-12-03',
+    });
+
+    expect(pages).toHaveLength(1);
+    const page = pages[0];
+    expect(page.isCombined).toBe(true);
+    expect(page.monthLabel).toBe('Dec 2026');
+
+    // Natural sort: Class 2 (Kabir, Zoya) before Class 10 (Aarav)
+    expect(page.rows.map((r) => [r.sNo, r.className, r.studentName])).toEqual([
+      [1, 'Class 2', 'Kabir'],
+      [2, 'Class 2', 'Zoya'],
+      [3, 'Class 10', 'Aarav'],
+    ]);
+
+    // Per-row grey days:
+    // Dec 1 (idx 0, Tue): grey for Class 2 rows (0,1), NOT grey for Class 10 row (2)
+    expect(page.rows[0].rowGreyFlags?.[0]).toBe(true);
+    expect(page.rows[2].rowGreyFlags?.[0]).toBe(false);
+
+    // Dec 2 (idx 1, Wed): NOT grey for Class 2, and NOT grey for Class 10 (extra class!)
+    expect(page.rows[0].rowGreyFlags?.[1]).toBe(false);
+    expect(page.rows[2].rowGreyFlags?.[1]).toBe(false);
+    expect(page.rows[2].dayCells[1]).toBe('A');
+
+    // Daily totals across classes on Dec 2 (idx 1): Kabir P, Zoya A, Aarav A => 1P, 2A
+    expect(page.dailyPresent[1]).toBe(1);
+    expect(page.dailyAbsent[1]).toBe(2);
+
+    const grid = toRegister2DArray(page);
+    expect(grid[1]).toContain('Class: All Classes');
+    expect(grid[1].join(' ')).not.toContain('Timing:');
+    expect(grid[2].slice(0, 3)).toEqual(['S.No', 'Name of Student', 'Class']);
+
+    // Bottom Total Present / Total Absent rows leave summary columns blank
+    const totalPresentRow = grid[grid.length - 3];
+    const totalAbsentRow = grid[grid.length - 2];
+    expect(totalPresentRow[1]).toBe('Total Present');
+    expect(totalPresentRow.slice(-4)).toEqual(['', '', '', '']);
+    expect(totalAbsentRow[1]).toBe('Total Absent');
+    expect(totalAbsentRow.slice(-4)).toEqual(['', '', '', '']);
+  });
+
+  it('handles combined register when only one class has students', () => {
+    const emptyBatch: Batch = {
+      id: 'b_empty',
+      name: 'Class 5',
+      timing: '4:00 PM',
+      days: ['Mon'],
+      createdAt: '',
+    };
+    const pages = buildCombinedRegisterPages({
+      batches: [batch, emptyBatch],
+      students,
+      records: [],
+      startDate: '2026-12-01',
+      endDate: '2026-12-05',
+    });
+    expect(pages).toHaveLength(1);
+    expect(pages[0].rows).toHaveLength(2);
+    expect(pages[0].rows.every((r) => r.className === 'Class 10 Maths')).toBe(true);
   });
 });

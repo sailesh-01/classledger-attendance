@@ -2,6 +2,7 @@ import { AlertTriangle, Download, FileSpreadsheet, LogOut, Smartphone, Upload, X
 import { useRef, useState } from 'react';
 import { usePwaInstall } from '../hooks/usePwaInstall';
 import { exportAll, importAll, validateSnapshot } from '../storage/db';
+import { recordLastBackupIso } from '../utils/dashboardStats';
 import { getTodayIsoDate } from '../utils/dateUtils';
 import { triggerBlobDownload } from '../utils/registerExcel';
 
@@ -43,6 +44,7 @@ export function SettingsModal({
       const filename = `ClassLedger_Backup_${getTodayIsoDate()}.json`;
       const blob = new Blob([json], { type: 'application/json' });
       triggerBlobDownload(filename, blob);
+      recordLastBackupIso();
       setStatus({ type: 'ok', text: `Downloaded backup: ${filename}` });
     } catch (err) {
       setStatus({
@@ -109,9 +111,9 @@ export function SettingsModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="settings-modal-title"
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-3 pb-[max(72px,env(safe-area-inset-bottom))] sm:p-4"
     >
-      <div className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-t-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 pb-[calc(20px+env(safe-area-inset-bottom))] shadow-xl sm:rounded-2xl">
+      <div className="max-h-[82dvh] w-full max-w-md overflow-y-auto rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 shadow-xl">
         <div className="mb-4 flex items-center justify-between">
           <div>
             <h2 id="settings-modal-title" className="text-base font-semibold text-[var(--text-primary)]">

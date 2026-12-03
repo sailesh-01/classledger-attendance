@@ -1,8 +1,13 @@
 import { Download, FileSpreadsheet, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { getCombineExport, setCombineExport } from '../storage/db';
 import type { AttendanceRecord, Batch, Student } from '../types/attendance';
 import { getCurrentMonthValue, getMonthDateRange } from '../utils/dateUtils';
-import { buildExportFilename, buildRegisterPages } from '../utils/registerBuilder';
+import {
+  buildCombinedRegisterPages,
+  buildExportFilename,
+  buildRegisterPages,
+} from '../utils/registerBuilder';
 import { buildRegisterCsv } from '../utils/registerCsv';
 import { buildRegisterExcelBlob, triggerBlobDownload } from '../utils/registerExcel';
 import { DatePickerField } from './DatePickerField';
@@ -24,6 +29,8 @@ export function ExportModal({
   records,
 }: ExportModalProps) {
   const [batchId, setBatchId] = useState<string>('all');
+  const [combineAll, setCombineAll] = useState<boolean>(() => getCombineExport());
+  const [useCustomRange, setUseCustomRange] = useState(false);
   const [monthShortcut, setMonthShortcut] = useState<string>(() => getCurrentMonthValue());
   const [startDate, setStartDate] = useState<string>(
     () => getMonthDateRange(getCurrentMonthValue()).startDate,
@@ -42,23 +49,30 @@ export function ExportModal({
     [batches, batchId],
   );
 
-  const pages = useMemo(
-    () =>
-      buildRegisterPages({
-        batches: selectedBatches,
-        students,
-        records,
-        startDate,
-        endDate,
-      }),
-    [selectedBatches, students, records, startDate, endDate],
-  );
+  const isCombinedMode = batchId === 'all' && combineAll;
+
+  const pages = useMemo(() => {
+    const opts = {
+      batches: selectedBatches,
+      students,
+      records,
+      startDate,
+      endDate,
+    };
+    return isCombinedMode ? buildCombinedRegisterPages(opts) : buildRegisterPages(opts);
+  }, [selectedBatches, students, records, startDate, endDate, isCombinedMode]);
 
   const batchLabel =
     batchId === 'all' ? 'All_Batches' : (selectedBatches[0]?.name ?? 'Batch');
   const filename = buildExportFilename(batchLabel, startDate, endDate, format);
 
   if (!isOpen) return null;
+
+  const handleToggleCombine = (next: boolean) => {
+    setCombineAll(next);
+    setCombineExport(next);
+    setStatusMessage(null);
+  };
 
   const handleMonthShortcut = (val: string) => {
     setMonthShortcut(val);
@@ -99,10 +113,11 @@ export function ExportModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="export-modal-title"
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-3 pb-[max(72px,env(safe-area-inset-bottom))] sm:p-4"
     >
-      <div className="max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-t-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 pb-[calc(20px+env(safe-area-inset-bottom))] shadow-xl sm:rounded-2xl">
-        <div className="mb-4 flex items-center justify-between">
+      <div className="flex max-h-[82dvh] w-full max-w-lg flex-col rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-xl">
+        {/* Pinned Header */}
+        <div className="flex shrink-0 items-center justify-between border-b border-[var(--border-hairline)] px-4 py-3">
           <div className="flex items-center gap-2">
             <FileSpreadsheet className="h-5 w-5 text-blue-700 dark:text-blue-400" />
             <h2 id="export-modal-title" className="text-base font-semibold text-[var(--text-primary)]">
@@ -119,46 +134,43 @@ export function ExportModal({
           </button>
         </div>
 
-        <div className="space-y-3.5">
-          {/* Format first on mobile so choice is immediate */}
-          <div>
-            <span className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
-              Format
-            </span>
-            <div className="grid grid-cols-2 gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-1">
-              <button
-                type="button"
-                onClick={() => {
-                  setFormat('xlsx');
-                  setStatusMessage(null);
-                }}
-                className={`h-11 rounded-lg text-sm font-semibold ${
-                  format === 'xlsx'
-                    ? 'bg-blue-700 text-white dark:bg-blue-600'
-                    : 'text-[var(--text-primary)]'
-                }`}
-              >
-                Excel (.xlsx)
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setFormat('csv');
-                  setStatusMessage(null);
-                }}
-                className={`h-11 rounded-lg text-sm font-semibold ${
-                  format === 'csv'
-                    ? 'bg-blue-700 text-white dark:bg-blue-600'
-                    : 'text-[var(--text-primary)]'
-                }`}
-              >
-                CSV (.csv)
-              </button>
-            </div>
+        {/* Scrollable Options & Preview */}
+        <div className="themed-scroll flex-1 space-y-3 overflow-y-auto px-4 py-3.5">
+          {/* Format Toggle */}
+          <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-1">
+            <button
+              type="button"
+              onClick={() => {
+                setFormat('xlsx');
+                setStatusMessage(null);
+              }}
+              className={`h-10 rounded-lg text-sm font-semibold ${
+                format === 'xlsx'
+                  ? 'bg-blue-700 text-white dark:bg-blue-600'
+                  : 'text-[var(--text-primary)]'
+              }`}
+            >
+              Excel (.xlsx)
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setFormat('csv');
+                setStatusMessage(null);
+              }}
+              className={`h-10 rounded-lg text-sm font-semibold ${
+                format === 'csv'
+                  ? 'bg-blue-700 text-white dark:bg-blue-600'
+                  : 'text-[var(--text-primary)]'
+              }`}
+            >
+              CSV (.csv)
+            </button>
           </div>
 
-          <div>
-            <label htmlFor="export-batch" className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+          {/* Class Selector + Combine Toggle */}
+          <div className="space-y-2">
+            <label htmlFor="export-batch" className="block text-xs font-medium text-[var(--text-secondary)]">
               Batch / Class
             </label>
             <select
@@ -168,7 +180,7 @@ export function ExportModal({
                 setBatchId(e.target.value);
                 setStatusMessage(null);
               }}
-              className="h-12 w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3 text-sm font-medium text-[var(--text-primary)]"
+              className="h-11 w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3 text-sm font-medium text-[var(--text-primary)]"
             >
               <option value="all">All batches</option>
               {batches.map((b) => (
@@ -177,52 +189,79 @@ export function ExportModal({
                 </option>
               ))}
             </select>
+
+            {batchId === 'all' && (
+              <label className="flex min-h-[44px] cursor-pointer items-center justify-between gap-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/60 px-3.5 py-2">
+                <span className="text-sm font-medium text-[var(--text-primary)]">
+                  Combine all classes in one sheet
+                </span>
+                <input
+                  type="checkbox"
+                  checked={combineAll}
+                  onChange={(e) => handleToggleCombine(e.target.checked)}
+                  className="h-5 w-5 accent-blue-700"
+                />
+              </label>
+            )}
           </div>
 
-          <div>
-            <label htmlFor="export-month-shortcut" className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-              Quick month
-            </label>
-            <MonthPickerField
-              id="export-month-shortcut"
-              label="Quick month"
-              value={monthShortcut}
-              onChange={handleMonthShortcut}
-            />
-          </div>
+          {/* Date Range: Month Picker by default, expandable to Custom Range */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-[var(--text-secondary)]">
+                {useCustomRange ? 'Date range' : 'Month'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setUseCustomRange((v) => !v)}
+                className="text-xs font-semibold text-blue-600 dark:text-blue-400"
+              >
+                {useCustomRange ? 'Use month picker' : 'Custom date range'}
+              </button>
+            </div>
 
-          {/* Stacked date inputs on mobile so native pickers never clip */}
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div>
-              <label htmlFor="export-start" className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                Start date
-              </label>
-              <DatePickerField
-                id="export-start"
-                label="Start date"
-                value={startDate}
-                onChange={(val) => {
-                  setStartDate(val);
-                  setStatusMessage(null);
-                }}
-                heightClass="h-12"
+            {!useCustomRange ? (
+              <MonthPickerField
+                id="export-month-shortcut"
+                label="Month"
+                value={monthShortcut}
+                onChange={handleMonthShortcut}
+                heightClass="h-11"
               />
-            </div>
-            <div>
-              <label htmlFor="export-end" className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                End date
-              </label>
-              <DatePickerField
-                id="export-end"
-                label="End date"
-                value={endDate}
-                onChange={(val) => {
-                  setEndDate(val);
-                  setStatusMessage(null);
-                }}
-                heightClass="h-12"
-              />
-            </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="export-start" className="mb-1 block text-[11px] text-[var(--text-secondary)]">
+                    Start date
+                  </label>
+                  <DatePickerField
+                    id="export-start"
+                    label="Start date"
+                    value={startDate}
+                    onChange={(val) => {
+                      setStartDate(val);
+                      setStatusMessage(null);
+                    }}
+                    heightClass="h-11"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="export-end" className="mb-1 block text-[11px] text-[var(--text-secondary)]">
+                    End date
+                  </label>
+                  <DatePickerField
+                    id="export-end"
+                    label="End date"
+                    value={endDate}
+                    onChange={(val) => {
+                      setEndDate(val);
+                      setStatusMessage(null);
+                    }}
+                    heightClass="h-11"
+                  />
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Compact Mobile Preview */}
@@ -230,26 +269,33 @@ export function ExportModal({
             <div className="flex flex-col gap-0.5 text-xs text-[var(--text-secondary)]">
               <span>
                 <strong className="text-[var(--text-primary)]">{pages.length}</strong>{' '}
-                {format === 'xlsx' ? 'sheet(s)' : 'month block(s)'} ready
+                {isCombinedMode
+                  ? `${format === 'xlsx' ? 'sheet(s)' : 'block(s)'} (1 sheet per month)`
+                  : `${format === 'xlsx' ? 'sheet(s)' : 'month block(s)'} ready`}
               </span>
               <span className="truncate font-mono text-[11px]">{filename}</span>
             </div>
 
             {previewPage ? (
-              <div className="overflow-x-auto rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-2 text-[11px]">
+              <div className="themed-scroll overflow-x-auto rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-2 text-[11px]">
                 <div className="mb-1 flex items-center justify-between gap-2 font-semibold text-[var(--text-primary)]">
-                  <span className="truncate">{previewPage.batchName}</span>
+                  <span className="truncate">
+                    {previewPage.isCombined ? 'All Classes' : previewPage.batchName}
+                  </span>
                   <span className="shrink-0">{previewPage.monthLabel}</span>
                 </div>
                 <table className="w-max min-w-full border-collapse tabular-nums">
                   <thead>
                     <tr className="border-b border-[var(--border-hairline)]">
                       <th className="px-1.5 py-1 text-left">Name</th>
+                      {previewPage.isCombined && <th className="px-1.5 py-1 text-left">Class</th>}
                       {previewPage.days.slice(0, 8).map((d) => (
                         <th
                           key={d.day}
                           className={`px-1 py-1 text-center ${
-                            d.isGrey ? 'bg-zinc-200 dark:bg-zinc-700' : ''
+                            !previewPage.isCombined && d.isGrey
+                              ? 'bg-zinc-200 dark:bg-zinc-700'
+                              : ''
                           }`}
                         >
                           {d.day}
@@ -260,27 +306,37 @@ export function ExportModal({
                     </tr>
                   </thead>
                   <tbody>
-                    {previewPage.rows.slice(0, 3).map((r) => (
+                    {previewPage.rows.slice(0, 2).map((r) => (
                       <tr key={r.studentId} className="border-t border-[var(--border-hairline)]">
-                        <td className="max-w-[100px] truncate px-1.5 py-1 font-medium">
+                        <td className="max-w-[96px] truncate px-1.5 py-1 font-medium">
                           {r.studentName}
                         </td>
-                        {r.dayCells.slice(0, 8).map((c, idx) => (
-                          <td
-                            key={idx}
-                            className={`px-1 py-1 text-center ${
-                              previewPage.days[idx]?.isGrey
-                                ? 'bg-zinc-200 dark:bg-zinc-700'
-                                : c === 'P'
-                                  ? 'text-emerald-700 dark:text-emerald-400'
-                                  : c === 'A'
-                                    ? 'text-red-600 dark:text-red-400'
-                                    : ''
-                            }`}
-                          >
-                            {c}
+                        {previewPage.isCombined && (
+                          <td className="max-w-[76px] truncate px-1.5 py-1 text-[var(--text-secondary)]">
+                            {r.className}
                           </td>
-                        ))}
+                        )}
+                        {r.dayCells.slice(0, 8).map((c, idx) => {
+                          const isGrey = r.rowGreyFlags
+                            ? r.rowGreyFlags[idx]
+                            : previewPage.days[idx]?.isGrey;
+                          return (
+                            <td
+                              key={idx}
+                              className={`px-1 py-1 text-center ${
+                                isGrey
+                                  ? 'bg-zinc-200 dark:bg-zinc-700'
+                                  : c === 'P'
+                                    ? 'text-emerald-700 dark:text-emerald-400'
+                                    : c === 'A'
+                                      ? 'text-red-600 dark:text-red-400'
+                                      : ''
+                              }`}
+                            >
+                              {c}
+                            </td>
+                          );
+                        })}
                         {previewPage.days.length > 8 && <td className="px-1 py-1">…</td>}
                         <td className="px-1.5 py-1 text-right font-semibold">{r.percentageLabel}</td>
                       </tr>
@@ -294,7 +350,10 @@ export function ExportModal({
               </p>
             )}
           </div>
+        </div>
 
+        {/* Pinned Download Footer */}
+        <div className="shrink-0 space-y-2 border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-3 pb-[calc(14px+env(safe-area-inset-bottom))]">
           {statusMessage && (
             <p
               className={`rounded-xl px-3 py-2 text-xs font-semibold ${

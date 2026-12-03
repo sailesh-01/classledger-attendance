@@ -8,6 +8,13 @@ const THIN_BORDER: Partial<ExcelJS.Borders> = {
   right: { style: 'thin', color: { argb: 'FF000000' } },
 };
 
+const GROUP_TOP_BORDER: Partial<ExcelJS.Borders> = {
+  top: { style: 'medium', color: { argb: 'FF374151' } },
+  left: { style: 'thin', color: { argb: 'FF000000' } },
+  bottom: { style: 'thin', color: { argb: 'FF000000' } },
+  right: { style: 'thin', color: { argb: 'FF000000' } },
+};
+
 const GREY_FILL: ExcelJS.Fill = {
   type: 'pattern',
   pattern: 'solid',
@@ -46,8 +53,8 @@ function sanitizeSheetName(raw: string, usedNames: Set<string>): string {
 }
 
 /**
- * Generates an Excel (.xlsx) workbook Buffer from RegisterPage[] with notebook styling
- * and A4 landscape print setup.
+ * Generates an Excel (.xlsx) workbook Blob from RegisterPage[] with notebook styling
+ * and A4 landscape print setup. Supports both per-class and combined-class modes.
  */
 export async function buildRegisterExcelBlob(
   pages: RegisterPage[],
@@ -57,11 +64,14 @@ export async function buildRegisterExcelBlob(
   const usedSheetNames = new Set<string>();
 
   for (const page of pages) {
-    const rawName = isAllBatches ? `${page.batchName} - ${page.monthLabel}` : page.monthLabel;
+    const isCombined = Boolean(page.isCombined);
+    const rawName =
+      isCombined || !isAllBatches ? page.monthLabel : `${page.batchName} - ${page.monthLabel}`;
     const sheetName = sanitizeSheetName(rawName, usedSheetNames);
+    const leadingCols = isCombined ? 3 : 2;
 
     const sheet = workbook.addWorksheet(sheetName, {
-      views: [{ state: 'frozen', xSplit: 2, ySplit: 4 }],
+      views: [{ state: 'frozen', xSplit: leadingCols, ySplit: 4 }],
       pageSetup: {
         paperSize: 9, // A4
         orientation: 'landscape',
@@ -83,10 +93,9 @@ export async function buildRegisterExcelBlob(
 
     const grid = toRegister2DArray(page);
     const totalCols = grid[0].length;
-    const dayStartCol = 3;
-    const dayEndCol = 2 + page.days.length;
+    const dayStartCol = leadingCols + 1;
+    const dayEndCol = leadingCols + page.days.length;
 
-    // Add rows
     for (const rowValues of grid) {
       sheet.addRow(rowValues);
     }
@@ -97,26 +106,39 @@ export async function buildRegisterExcelBlob(
     titleCell.font = { bold: true, size: 13 };
     titleCell.alignment = { horizontal: 'center', vertical: 'middle' };
 
-    // Merge meta row (row 2): Class (left), Month (center), Timing (right)
-    const midStart = Math.max(3, Math.floor(totalCols / 3) + 1);
-    const rightStart = Math.max(midStart + 1, Math.floor((totalCols * 2) / 3) + 1);
-    sheet.mergeCells(2, 1, 2, midStart - 1);
-    sheet.mergeCells(2, midStart, 2, rightStart - 1);
-    sheet.mergeCells(2, rightStart, 2, totalCols);
+    // Merge meta row (row 2)
+    if (isCombined) {
+      const splitCol = Math.floor(totalCols / 2);
+      sheet.mergeCells(2, 1, 2, splitCol);
+      sheet.mergeCells(2, splitCol + 1, 2, totalCols);
 
-    sheet.getCell(2, 1).value = `Class: ${page.batchName}`;
-    sheet.getCell(2, 1).alignment = { horizontal: 'left', vertical: 'middle' };
-    sheet.getCell(2, 1).font = { bold: true, size: 10 };
+      sheet.getCell(2, 1).value = 'Class: All Classes';
+      sheet.getCell(2, 1).alignment = { horizontal: 'left', vertical: 'middle' };
+      sheet.getCell(2, 1).font = { bold: true, size: 10 };
 
-    sheet.getCell(2, midStart).value = `Month: ${page.fullMonthLabel}`;
-    sheet.getCell(2, midStart).alignment = { horizontal: 'center', vertical: 'middle' };
-    sheet.getCell(2, midStart).font = { bold: true, size: 10 };
+      sheet.getCell(2, splitCol + 1).value = `Month: ${page.fullMonthLabel}`;
+      sheet.getCell(2, splitCol + 1).alignment = { horizontal: 'right', vertical: 'middle' };
+      sheet.getCell(2, splitCol + 1).font = { bold: true, size: 10 };
+    } else {
+      const midStart = Math.max(3, Math.floor(totalCols / 3) + 1);
+      const rightStart = Math.max(midStart + 1, Math.floor((totalCols * 2) / 3) + 1);
+      sheet.mergeCells(2, 1, 2, midStart - 1);
+      sheet.mergeCells(2, midStart, 2, rightStart - 1);
+      sheet.mergeCells(2, rightStart, 2, totalCols);
 
-    sheet.getCell(2, rightStart).value = `Timing: ${page.batchTiming}`;
-    sheet.getCell(2, rightStart).alignment = { horizontal: 'right', vertical: 'middle' };
-    sheet.getCell(2, rightStart).font = { bold: true, size: 10 };
+      sheet.getCell(2, 1).value = `Class: ${page.batchName}`;
+      sheet.getCell(2, 1).alignment = { horizontal: 'left', vertical: 'middle' };
+      sheet.getCell(2, 1).font = { bold: true, size: 10 };
 
-    // Style header rows 3 & 4 + grid rows up to Total Absent (grid.length - 1)
+      sheet.getCell(2, midStart).value = `Month: ${page.fullMonthLabel}`;
+      sheet.getCell(2, midStart).alignment = { horizontal: 'center', vertical: 'middle' };
+      sheet.getCell(2, midStart).font = { bold: true, size: 10 };
+
+      sheet.getCell(2, rightStart).value = `Timing: ${page.batchTiming}`;
+      sheet.getCell(2, rightStart).alignment = { horizontal: 'right', vertical: 'middle' };
+      sheet.getCell(2, rightStart).font = { bold: true, size: 10 };
+    }
+
     const signatureRowIdx = grid.length;
     const totalAbsentRowIdx = grid.length - 1;
     const totalPresentRowIdx = grid.length - 2;
@@ -125,16 +147,24 @@ export async function buildRegisterExcelBlob(
       const row = sheet.getRow(r);
       const isHeader = r === 3 || r === 4;
       const isTotalRow = r === totalPresentRowIdx || r === totalAbsentRowIdx;
+      const studentIdx = r - 5;
+      const studentRow = !isHeader && !isTotalRow ? page.rows[studentIdx] : undefined;
+      const prevStudentRow = studentIdx > 0 ? page.rows[studentIdx - 1] : undefined;
+      const isNewClassGroup =
+        isCombined &&
+        studentRow !== undefined &&
+        prevStudentRow !== undefined &&
+        studentRow.className !== prevStudentRow.className;
 
       for (let c = 1; c <= totalCols; c += 1) {
         const cell = row.getCell(c);
-        cell.border = THIN_BORDER;
+        cell.border = isNewClassGroup ? GROUP_TOP_BORDER : THIN_BORDER;
 
         if (isHeader) {
           cell.font = { bold: true, size: 9 };
           cell.fill = HEADER_FILL;
           cell.alignment = {
-            horizontal: c === 2 ? 'left' : 'center',
+            horizontal: c === 2 || (isCombined && c === 3) ? 'left' : 'center',
             vertical: 'middle',
           };
         } else if (isTotalRow) {
@@ -146,15 +176,19 @@ export async function buildRegisterExcelBlob(
         } else {
           cell.font = { size: 9 };
           cell.alignment = {
-            horizontal: c === 2 ? 'left' : 'center',
+            horizontal: c === 2 || (isCombined && c === 3) ? 'left' : 'center',
             vertical: 'middle',
           };
         }
 
-        // Day columns styling
         if (c >= dayStartCol && c <= dayEndCol) {
-          const dayMeta = page.days[c - dayStartCol];
-          if (dayMeta?.isGrey) {
+          const dayIdx = c - dayStartCol;
+          const isGrey =
+            !isHeader && !isTotalRow && studentRow?.rowGreyFlags
+              ? studentRow.rowGreyFlags[dayIdx]
+              : page.days[dayIdx]?.isGrey;
+
+          if (isGrey && !isHeader) {
             cell.fill = GREY_FILL;
           } else if (!isHeader && !isTotalRow) {
             if (cell.value === 'P') {
@@ -176,13 +210,15 @@ export async function buildRegisterExcelBlob(
     sigCell.alignment = { horizontal: 'left', vertical: 'middle' };
     sheet.getRow(signatureRowIdx).height = 24;
 
-    // Column widths: S.No narrow, Name auto-fit, Date columns narrow & equal, Summary columns readable
+    // Column widths
     sheet.getColumn(1).width = 6;
-    const maxNameLength = Math.max(
-      18,
-      ...page.rows.map((r) => r.studentName.length + 3),
-    );
+    const maxNameLength = Math.max(18, ...page.rows.map((r) => r.studentName.length + 3));
     sheet.getColumn(2).width = Math.min(34, maxNameLength);
+
+    if (isCombined) {
+      const maxClassLength = Math.max(10, ...page.rows.map((r) => (r.className?.length ?? 0) + 3));
+      sheet.getColumn(3).width = Math.min(24, maxClassLength);
+    }
 
     for (let c = dayStartCol; c <= dayEndCol; c += 1) {
       sheet.getColumn(c).width = 3.6;

@@ -5,6 +5,36 @@ import { type BatchFormErrors, validateBatchForm } from '../utils/validation';
 
 const ALL_DAYS: Weekday[] = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
+const TIME_SLOTS: string[] = (() => {
+  const slots: string[] = [];
+  for (let minutes = 6 * 60; minutes <= 22 * 60; minutes += 30) {
+    const h24 = Math.floor(minutes / 60);
+    const m = minutes % 60;
+    const period = h24 >= 12 ? 'PM' : 'AM';
+    const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+    slots.push(`${h12}:${String(m).padStart(2, '0')} ${period}`);
+  }
+  return slots;
+})();
+
+function normalizeSlot(raw: string): string {
+  return raw
+    .trim()
+    .toUpperCase()
+    .replace(/\s*(AM|PM)$/, ' $1');
+}
+
+function parseTimeRange(timing: string): { start: string; end: string } | null {
+  const parts = timing.split(/[–-]/);
+  if (parts.length !== 2) return null;
+  const start = normalizeSlot(parts[0]);
+  const end = normalizeSlot(parts[1]);
+  if (TIME_SLOTS.includes(start) && TIME_SLOTS.includes(end)) {
+    return { start, end };
+  }
+  return null;
+}
+
 interface BatchesPageProps {
   batches: Batch[];
   students: Student[];
@@ -28,7 +58,10 @@ export function BatchesPage({
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [name, setName] = useState('');
-  const [timing, setTiming] = useState('');
+  const [startTime, setStartTime] = useState('6:00 PM');
+  const [endTime, setEndTime] = useState('7:00 PM');
+  const [useCustomTiming, setUseCustomTiming] = useState(false);
+  const [customTiming, setCustomTiming] = useState('');
   const [days, setDays] = useState<Weekday[]>(['Mon', 'Wed', 'Fri']);
   const [errors, setErrors] = useState<BatchFormErrors>({});
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -36,7 +69,10 @@ export function BatchesPage({
   const openNewForm = () => {
     setEditingId(null);
     setName('');
-    setTiming('');
+    setStartTime('6:00 PM');
+    setEndTime('7:00 PM');
+    setUseCustomTiming(false);
+    setCustomTiming('');
     setDays(['Mon', 'Wed', 'Fri']);
     setErrors({});
     setDeleteError(null);
@@ -46,7 +82,16 @@ export function BatchesPage({
   const openEditForm = (batch: Batch) => {
     setEditingId(batch.id);
     setName(batch.name);
-    setTiming(batch.timing);
+    const parsed = parseTimeRange(batch.timing);
+    if (parsed) {
+      setStartTime(parsed.start);
+      setEndTime(parsed.end);
+      setUseCustomTiming(false);
+      setCustomTiming(batch.timing);
+    } else {
+      setUseCustomTiming(true);
+      setCustomTiming(batch.timing);
+    }
     setDays(batch.days);
     setErrors({});
     setDeleteError(null);
@@ -57,18 +102,20 @@ export function BatchesPage({
     setDays((prev) => (prev.includes(day) ? prev.filter((d) => d !== day) : [...prev, day]));
   };
 
+  const resolvedTiming = useCustomTiming ? customTiming : `${startTime} – ${endTime}`;
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const validationErrors = validateBatchForm({ name, timing, days });
+    const validationErrors = validateBatchForm({ name, timing: resolvedTiming, days });
     if (Object.keys(validationErrors).length > 0) {
       setErrors(validationErrors);
       return;
     }
 
     if (editingId) {
-      await onUpdateBatch(editingId, { name, timing, days });
+      await onUpdateBatch(editingId, { name, timing: resolvedTiming, days });
     } else {
-      await onAddBatch({ name, timing, days });
+      await onAddBatch({ name, timing: resolvedTiming, days });
     }
     setShowForm(false);
     setErrors({});
@@ -108,7 +155,7 @@ export function BatchesPage({
         <button
           type="button"
           onClick={openNewForm}
-          className="inline-flex h-11 items-center gap-1.5 rounded-xl bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700"
+          className="inline-flex h-11 items-center gap-1.5 rounded-xl bg-blue-700 px-4 text-sm font-semibold text-white hover:bg-blue-800 dark:bg-blue-600 dark:hover:bg-blue-500"
         >
           <Plus className="h-4 w-4" />
           <span>Add batch</span>
@@ -169,17 +216,69 @@ export function BatchesPage({
           </div>
 
           <div>
-            <label htmlFor="batch-timing" className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-              Timing *
-            </label>
-            <input
-              id="batch-timing"
-              type="text"
-              placeholder="e.g., 6:00 PM – 7:00 PM"
-              value={timing}
-              onChange={(e) => setTiming(e.target.value)}
-              className="h-11 w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3 text-sm text-[var(--text-primary)]"
-            />
+            <div className="mb-1 flex items-center justify-between">
+              <span className="text-xs font-medium text-[var(--text-secondary)]">Timing *</span>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!useCustomTiming) setCustomTiming(`${startTime} – ${endTime}`);
+                  setUseCustomTiming((v) => !v);
+                }}
+                className="text-xs font-semibold text-blue-600 dark:text-blue-400"
+              >
+                {useCustomTiming ? 'Select from list' : 'Custom text'}
+              </button>
+            </div>
+
+            {!useCustomTiming ? (
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label htmlFor="batch-start-time" className="mb-1 block text-[11px] text-[var(--text-secondary)]">
+                    Start time
+                  </label>
+                  <select
+                    id="batch-start-time"
+                    value={startTime}
+                    onChange={(e) => setStartTime(e.target.value)}
+                    className="h-11 w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3 text-sm font-medium text-[var(--text-primary)] tabular-nums"
+                  >
+                    {TIME_SLOTS.map((slot) => (
+                      <option key={slot} value={slot}>
+                        {slot}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label htmlFor="batch-end-time" className="mb-1 block text-[11px] text-[var(--text-secondary)]">
+                    End time
+                  </label>
+                  <select
+                    id="batch-end-time"
+                    value={endTime}
+                    onChange={(e) => setEndTime(e.target.value)}
+                    className="h-11 w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3 text-sm font-medium text-[var(--text-primary)] tabular-nums"
+                  >
+                    {TIME_SLOTS.map((slot) => (
+                      <option key={slot} value={slot}>
+                        {slot}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            ) : (
+              <input
+                id="batch-timing"
+                type="text"
+                placeholder="e.g., 6:00 PM – 7:00 PM"
+                value={customTiming}
+                onChange={(e) => setCustomTiming(e.target.value)}
+                className="h-11 w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3 text-sm text-[var(--text-primary)]"
+              />
+            )}
+
             {errors.timing && (
               <p className="mt-1 text-xs text-red-600 dark:text-red-400">{errors.timing}</p>
             )}
@@ -214,7 +313,7 @@ export function BatchesPage({
 
           <button
             type="submit"
-            className="h-11 w-full rounded-xl bg-blue-600 text-sm font-semibold text-white hover:bg-blue-700"
+            className="h-11 w-full rounded-xl bg-blue-700 text-sm font-semibold text-white hover:bg-blue-800 dark:bg-blue-600 dark:hover:bg-blue-500"
           >
             {editingId ? 'Save changes' : 'Create batch'}
           </button>

@@ -1,7 +1,7 @@
 import { AlertTriangle, Download, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { DatePickerField } from '../components/DatePickerField';
-import { ExportModal } from '../components/ExportModal';
+import { ModalPortal } from '../components/ModalPortal';
 import { MonthPickerField } from '../components/MonthPickerField';
 import type { AttendanceRecord, Batch, Student } from '../types/attendance';
 import {
@@ -23,6 +23,7 @@ interface RecordsPageProps {
   onChangeThreshold: (threshold: number) => void;
   onGoToAttendance: () => void;
   onGoToBatches: () => void;
+  onOpenExport: () => void;
 }
 
 export function RecordsPage({
@@ -33,6 +34,7 @@ export function RecordsPage({
   onChangeThreshold,
   onGoToAttendance,
   onGoToBatches,
+  onOpenExport,
 }: RecordsPageProps) {
   const [batchFilter, setBatchFilter] = useState<string>('all');
   const [studentFilter, setStudentFilter] = useState<string>('all');
@@ -41,7 +43,6 @@ export function RecordsPage({
   const [customStart, setCustomStart] = useState<string>('');
   const [customEnd, setCustomEnd] = useState<string>('');
   const [detailStudentId, setDetailStudentId] = useState<string | null>(null);
-  const [isExportOpen, setIsExportOpen] = useState(false);
 
   const { year, month, startDate: monthStart, endDate: monthEnd } = useMemo(
     () => getMonthDateRange(monthValue),
@@ -268,7 +269,7 @@ export function RecordsPage({
 
         <button
           type="button"
-          onClick={() => setIsExportOpen(true)}
+          onClick={onOpenExport}
           className="tap-toggle inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-blue-700 px-4 text-sm font-semibold text-white hover:bg-blue-800 dark:bg-blue-600 dark:hover:bg-blue-500"
         >
           <Download className="h-4 w-4" />
@@ -296,44 +297,56 @@ export function RecordsPage({
             No students in this filter.
           </div>
         ) : (
-          <div className="themed-scroll overflow-x-auto rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
-            <table className="w-max min-w-full border-collapse text-xs">
-              <thead>
-                <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)]">
-                  <th className="sticky left-0 z-10 bg-[var(--bg-subtle)] px-3 py-2.5 text-left font-semibold text-[var(--text-primary)]">
-                    Student
-                  </th>
-                  <th className="px-2.5 py-2.5 text-right font-semibold text-[var(--text-secondary)]">
+          <div className="flex overflow-hidden rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs">
+            {/* Fixed Student Name Column (outside horizontal scroll so it never disappears on mobile) */}
+            <div className="w-[128px] shrink-0 border-r border-[var(--border-hairline)] sm:w-[152px]">
+              <div className="flex h-10 items-center border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3 font-semibold text-[var(--text-primary)]">
+                Student
+              </div>
+              {scopedStudents.map((student) => (
+                <div
+                  key={student.id}
+                  className="flex h-10 items-center border-b border-[var(--border-hairline)] px-3 last:border-b-0"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setDetailStudentId(student.id)}
+                    className="w-full truncate text-left font-medium text-blue-600 hover:underline dark:text-blue-400"
+                  >
+                    {student.name}
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            {/* Horizontally Scrollable % and Day Grid */}
+            <div className="themed-scroll flex-1 overflow-x-auto">
+              <div className="w-max min-w-full">
+                <div className="flex h-10 items-center border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)]">
+                  <div className="w-14 shrink-0 px-2 text-right font-semibold text-[var(--text-secondary)]">
                     %
-                  </th>
+                  </div>
                   {matrix.days.map((day) => (
-                    <th
+                    <div
                       key={day}
-                      className="min-w-[28px] px-1 py-2.5 text-center font-medium text-[var(--text-secondary)] tabular-nums"
+                      className="w-8 shrink-0 text-center font-medium text-[var(--text-secondary)] tabular-nums"
                     >
                       {day}
-                    </th>
+                    </div>
                   ))}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--border-hairline)]">
+                </div>
+
                 {scopedStudents.map((student) => {
                   const stats = getStudentStats(student.id, scopedRecords, activeRange);
                   const isLow = stats.percentage !== null && stats.percentage < threshold;
                   const row = matrix.rows[student.id] ?? {};
                   return (
-                    <tr key={student.id}>
-                      <td className="sticky left-0 z-10 bg-[var(--bg-surface)] px-3 py-2.5">
-                        <button
-                          type="button"
-                          onClick={() => setDetailStudentId(student.id)}
-                          className="max-w-[130px] truncate text-left font-medium text-blue-600 hover:underline dark:text-blue-400"
-                        >
-                          {student.name}
-                        </button>
-                      </td>
-                      <td
-                        className={`px-2.5 py-2.5 text-right font-semibold tabular-nums ${
+                    <div
+                      key={student.id}
+                      className="flex h-10 items-center border-b border-[var(--border-hairline)] last:border-b-0"
+                    >
+                      <div
+                        className={`w-14 shrink-0 px-2 text-right font-semibold tabular-nums ${
                           stats.percentage === null
                             ? 'text-[var(--text-secondary)]'
                             : isLow
@@ -342,7 +355,7 @@ export function RecordsPage({
                         }`}
                       >
                         {stats.percentage === null ? 'N/A' : `${stats.percentage}%`}
-                      </td>
+                      </div>
                       {matrix.days.map((day) => {
                         const cell = row[day] ?? '-';
                         const cellClass =
@@ -352,20 +365,20 @@ export function RecordsPage({
                               ? 'bg-red-100 text-red-800 dark:bg-red-950/70 dark:text-red-300'
                               : 'text-[var(--text-secondary)]';
                         return (
-                          <td key={day} className="px-0.5 py-1.5 text-center tabular-nums">
+                          <div key={day} className="flex w-8 shrink-0 justify-center tabular-nums">
                             <span
                               className={`inline-flex h-6 w-6 items-center justify-center rounded font-semibold ${cellClass}`}
                             >
                               {cell}
                             </span>
-                          </td>
+                          </div>
                         );
                       })}
-                    </tr>
+                    </div>
                   );
                 })}
-              </tbody>
-            </table>
+              </div>
+            </div>
           </div>
         )}
       </section>
@@ -432,80 +445,75 @@ export function RecordsPage({
 
       {/* Student Detail Modal */}
       {detailStudent && detailStats && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="student-detail-title"
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4"
-        >
-          <div className="w-full max-w-md rounded-t-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 shadow-xl sm:rounded-2xl">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h3 id="student-detail-title" className="text-base font-semibold text-[var(--text-primary)]">
-                  {detailStudent.name}
-                </h3>
-                <p className="text-xs text-[var(--text-secondary)]">
-                  {batchMap.get(detailStudent.batchId) ?? ''}
-                </p>
+        <ModalPortal>
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="student-detail-title"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-3 pb-[max(72px,env(safe-area-inset-bottom))] sm:p-4"
+          >
+            <div className="w-full max-w-md rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 shadow-xl">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h3 id="student-detail-title" className="text-base font-semibold text-[var(--text-primary)]">
+                    {detailStudent.name}
+                  </h3>
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    {batchMap.get(detailStudent.batchId) ?? ''}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDetailStudentId(null)}
+                  aria-label="Close student detail"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
+                >
+                  <X className="h-4 w-4" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setDetailStudentId(null)}
-                aria-label="Close student detail"
-                className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
 
-            <div className="mt-4 grid grid-cols-3 gap-2">
-              <div className="rounded-xl bg-[var(--bg-subtle)] p-3 text-center">
-                <p className="text-[11px] text-[var(--text-secondary)]">Attendance</p>
-                <p className="mt-0.5 text-base font-bold text-[var(--text-primary)] tabular-nums">
-                  {detailStats.percentage === null ? 'N/A' : `${detailStats.percentage}%`}
-                </p>
+              <div className="mt-4 grid grid-cols-3 gap-2">
+                <div className="rounded-xl bg-[var(--bg-subtle)] p-3 text-center">
+                  <p className="text-[11px] text-[var(--text-secondary)]">Attendance</p>
+                  <p className="mt-0.5 text-base font-bold text-[var(--text-primary)] tabular-nums">
+                    {detailStats.percentage === null ? 'N/A' : `${detailStats.percentage}%`}
+                  </p>
+                </div>
+                <div className="rounded-xl bg-[var(--bg-subtle)] p-3 text-center">
+                  <p className="text-[11px] text-[var(--text-secondary)]">Present</p>
+                  <p className="mt-0.5 text-base font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                    {detailStats.presentCount}
+                  </p>
+                </div>
+                <div className="rounded-xl bg-[var(--bg-subtle)] p-3 text-center">
+                  <p className="text-[11px] text-[var(--text-secondary)]">Absent</p>
+                  <p className="mt-0.5 text-base font-bold text-red-600 dark:text-red-400 tabular-nums">
+                    {detailStats.absentCount}
+                  </p>
+                </div>
               </div>
-              <div className="rounded-xl bg-[var(--bg-subtle)] p-3 text-center">
-                <p className="text-[11px] text-[var(--text-secondary)]">Present</p>
-                <p className="mt-0.5 text-base font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
-                  {detailStats.presentCount}
-                </p>
-              </div>
-              <div className="rounded-xl bg-[var(--bg-subtle)] p-3 text-center">
-                <p className="text-[11px] text-[var(--text-secondary)]">Absent</p>
-                <p className="mt-0.5 text-base font-bold text-red-600 dark:text-red-400 tabular-nums">
-                  {detailStats.absentCount}
-                </p>
-              </div>
-            </div>
 
-            <div className="mt-4">
-              <p className="text-xs font-semibold text-[var(--text-secondary)]">Absent dates</p>
-              {detailAbsentDates.length === 0 ? (
-                <p className="mt-1.5 text-sm text-[var(--text-secondary)]">No absences in this range.</p>
-              ) : (
-                <ul className="mt-2 flex max-h-40 flex-wrap gap-1.5 overflow-y-auto">
-                  {detailAbsentDates.map((d) => (
-                    <li
-                      key={d}
-                      className="rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-xs font-medium text-red-800 tabular-nums dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-300"
-                    >
-                      {d}
-                    </li>
-                  ))}
-                </ul>
-              )}
+              <div className="mt-4">
+                <p className="text-xs font-semibold text-[var(--text-secondary)]">Absent dates</p>
+                {detailAbsentDates.length === 0 ? (
+                  <p className="mt-1.5 text-sm text-[var(--text-secondary)]">No absences in this range.</p>
+                ) : (
+                  <ul className="mt-2 flex max-h-40 flex-wrap gap-1.5 overflow-y-auto">
+                    {detailAbsentDates.map((d) => (
+                      <li
+                        key={d}
+                        className="rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-xs font-medium text-red-800 tabular-nums dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-300"
+                      >
+                        {d}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
             </div>
           </div>
-        </div>
+        </ModalPortal>
       )}
-      <ExportModal
-        isOpen={isExportOpen}
-        onClose={() => setIsExportOpen(false)}
-        batches={batches}
-        students={students}
-        records={records}
-      />
     </div>
   );
 }

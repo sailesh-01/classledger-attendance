@@ -225,7 +225,7 @@ export function App() {
         onOpenSettings={() => setIsSettingsOpen(true)}
       />
 
-      <main className="relative z-10 mx-auto max-w-2xl px-4 pb-24 pt-5">
+      <main className="relative mx-auto max-w-2xl px-4 pb-24 pt-5">
         {!isOnline && (
           <div
             role="status"
@@ -281,6 +281,9 @@ export function App() {
                 onTakeAttendance={handleTakeAttendanceFromDashboard}
                 onGoToBatches={() => navigate('batches')}
                 onGoToRecords={() => navigate('records')}
+                onGoToAttendance={() => navigate('attendance')}
+                onGoToStudents={() => navigate('students')}
+                onOpenExport={() => setIsExportOpen(true)}
               />
             )}
 
@@ -298,6 +301,7 @@ export function App() {
                 availableBatches={attendance.availableBatches}
                 batchStudents={attendance.batchStudents}
                 existingRecord={attendance.existingRecord}
+                isAlreadyMarked={attendance.isAlreadyMarked}
                 draftEntries={attendance.draftEntries}
                 summary={attendance.summary}
                 isDirty={attendance.isDirty}
@@ -323,6 +327,7 @@ export function App() {
                 onChangeThreshold={handleThresholdChange}
                 onGoToAttendance={() => navigate('attendance')}
                 onGoToBatches={() => navigate('batches')}
+                onOpenExport={() => setIsExportOpen(true)}
               />
             )}
 

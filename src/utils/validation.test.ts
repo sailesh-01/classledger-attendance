@@ -21,14 +21,18 @@ describe('validation', () => {
     ).toEqual({});
   });
 
-  it('validates student form required fields and phones', () => {
+  it('validates student form required fields and optional phones', () => {
     expect(
-      validateStudentForm({ name: '', phone: '123', parentPhone: '', batchId: '' }),
+      validateStudentForm({ name: '', phone: '123', parentPhone: 'abc', batchId: '' }),
     ).toEqual({
       name: 'Student name is required.',
       phone: 'Enter a valid phone number (7–15 digits).',
       parentPhone: 'Enter a valid parent phone number (7–15 digits).',
       batchId: 'Please select a batch.',
     });
+
+    expect(
+      validateStudentForm({ name: 'Aarav', phone: '', parentPhone: '', batchId: 'b1' }),
+    ).toEqual({});
   });
 });

@@ -23,6 +23,7 @@ import type {
 // Single storage module backed by Cloud Firestore under users/{uid}/.
 const THEME_KEY = 'classledger_theme_v1';
 const THRESHOLD_KEY = 'classledger_threshold_v1';
+const COMBINE_EXPORT_KEY = 'classledger_combine_export_v1';
 const SCHEMA_VERSION = 1;
 
 const VALID_DAYS = new Set<Weekday>(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']);
@@ -410,4 +411,13 @@ export function getThreshold(): number {
 export function setThreshold(threshold: number): void {
   const clamped = Math.min(100, Math.max(1, Math.round(threshold)));
   window.localStorage.setItem(THRESHOLD_KEY, String(clamped));
+}
+
+export function getCombineExport(): boolean {
+  const raw = window.localStorage.getItem(COMBINE_EXPORT_KEY);
+  return raw === null ? true : raw === 'true';
+}
+
+export function setCombineExport(combine: boolean): void {
+  window.localStorage.setItem(COMBINE_EXPORT_KEY, String(combine));
 }

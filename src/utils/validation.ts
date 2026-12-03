@@ -51,10 +51,10 @@ export function validateStudentForm(input: {
   if (!input.name.trim()) {
     errors.name = 'Student name is required.';
   }
-  if (!isValidPhoneNumber(input.phone)) {
+  if (input.phone.trim() && !isValidPhoneNumber(input.phone)) {
     errors.phone = 'Enter a valid phone number (7–15 digits).';
   }
-  if (!isValidPhoneNumber(input.parentPhone)) {
+  if (input.parentPhone.trim() && !isValidPhoneNumber(input.parentPhone)) {
     errors.parentPhone = 'Enter a valid parent phone number (7–15 digits).';
   }
   if (!input.batchId) {

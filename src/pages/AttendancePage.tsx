@@ -9,9 +9,9 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import { DatePickerField } from '../components/DatePickerField';
-import type { DraftStatus } from '../hooks/useAttendanceMarking';
+import { ALL_STUDENTS_BATCH_ID, type DraftStatus } from '../hooks/useAttendanceMarking';
 import type { AttendanceRecord, Batch, Student } from '../types/attendance';
 import { getWeekdayForIsoDate, shiftIsoDate } from '../utils/dateUtils';
 
@@ -28,6 +28,7 @@ interface AttendancePageProps {
   availableBatches: Batch[];
   batchStudents: Student[];
   existingRecord: AttendanceRecord | undefined;
+  isAlreadyMarked?: boolean;
   draftEntries: Record<string, DraftStatus>;
   summary: { present: number; absent: number; total: number };
   isDirty: boolean;
@@ -56,6 +57,7 @@ export function AttendancePage({
   availableBatches,
   batchStudents,
   existingRecord,
+  isAlreadyMarked = Boolean(existingRecord),
   draftEntries,
   summary,
   isDirty,
@@ -82,6 +84,8 @@ export function AttendancePage({
   }, [isDirty]);
 
   const weekday = getWeekdayForIsoDate(selectedDate);
+  const isAllStudentsMode = effectiveBatchId === ALL_STUDENTS_BATCH_ID;
+  const batchMap = useMemo(() => new Map(batches.map((b) => [b.id, b.name])), [batches]);
 
   if (batches.length === 0) {
     return (
@@ -142,7 +146,7 @@ export function AttendancePage({
               className="text-xs font-medium text-[var(--text-secondary)]"
             >
               Batch ({weekday})
-              {existingRecord && (
+              {isAlreadyMarked && (
                 <span className="ml-2 inline-flex items-center rounded-md bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
                   Already marked
                 </span>
@@ -166,6 +170,7 @@ export function AttendancePage({
             onChange={(e) => onChangeBatch(e.target.value)}
             className="h-11 w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3 text-sm font-medium text-[var(--text-primary)]"
           >
+            <option value={ALL_STUDENTS_BATCH_ID}>All students</option>
             {availableBatches.map((b) => (
               <option key={b.id} value={b.id}>
                 {b.name} ({b.timing})
@@ -265,6 +270,11 @@ export function AttendancePage({
                     <p className="truncate text-base font-medium text-[var(--text-primary)]">
                       {student.name}
                     </p>
+                    {isAllStudentsMode && (
+                      <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                        {batchMap.get(student.batchId) ?? ''}
+                      </p>
+                    )}
                     {isUnmarked && (
                       <p className="mt-0.5 text-xs font-medium text-amber-800 dark:text-amber-300">
                         Added after attendance was saved · tap to mark
@@ -325,7 +335,7 @@ export function AttendancePage({
                 className="tap-toggle inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-blue-700 px-5 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-40 dark:bg-blue-600 dark:hover:bg-blue-500"
               >
                 <Save className="h-4 w-4" />
-                <span>{saving ? 'Saving…' : existingRecord ? 'Update' : 'Save'}</span>
+                <span>{saving ? 'Saving…' : isAlreadyMarked ? 'Update' : 'Save'}</span>
               </button>
             </div>
           </div>

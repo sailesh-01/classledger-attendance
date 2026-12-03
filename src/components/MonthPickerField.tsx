@@ -1,6 +1,7 @@
 import { Calendar, ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { useState } from 'react';
 import { getCurrentMonthValue } from '../utils/dateUtils';
+import { ModalPortal } from './ModalPortal';
 
 interface MonthPickerFieldProps {
   id?: string;
@@ -66,13 +67,14 @@ export function MonthPickerField({
       </button>
 
       {open && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Select month"
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4"
-        >
-          <div className="w-full max-w-sm rounded-t-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 pb-[calc(18px+env(safe-area-inset-bottom))] shadow-xl sm:rounded-2xl">
+        <ModalPortal>
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Select month"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-3 pb-[max(72px,env(safe-area-inset-bottom))] sm:p-4"
+          >
+            <div className="w-full max-w-sm rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 shadow-xl">
             <div className="mb-3 flex items-center justify-between">
               <div className="flex items-center gap-1">
                 <button
@@ -154,6 +156,7 @@ export function MonthPickerField({
             </div>
           </div>
         </div>
+        </ModalPortal>
       )}
     </>
   );

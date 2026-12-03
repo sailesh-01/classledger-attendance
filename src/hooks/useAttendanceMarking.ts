@@ -3,6 +3,8 @@ import { getAttendanceRecords, saveAttendanceRecord } from '../storage/db';
 import type { AttendanceRecord, AttendanceStatus, Batch, Student } from '../types/attendance';
 import { getTodayIsoDate, isFutureIsoDate, splitBatchesByWeekday } from '../utils/dateUtils';
 
+export const ALL_STUDENTS_BATCH_ID = '__all__';
+
 export type DraftStatus = AttendanceStatus | 'unmarked';
 
 export function buildInitialDraft(
@@ -29,7 +31,9 @@ export function useAttendanceMarking(
   const [records, setRecords] = useState<AttendanceRecord[]>([]);
   const [selectedDate, setSelectedDate] = useState<string>(() => getTodayIsoDate());
   const [showAllBatches, setShowAllBatches] = useState(false);
-  const [selectedBatchId, setSelectedBatchId] = useState<string>(() => initialBatchId ?? '');
+  const [selectedBatchId, setSelectedBatchId] = useState<string>(
+    () => initialBatchId || ALL_STUDENTS_BATCH_ID,
+  );
   const [draftOverrides, setDraftOverrides] = useState<Record<string, Record<string, DraftStatus>>>(
     {},
   );
@@ -51,31 +55,57 @@ export function useAttendanceMarking(
   }, [scheduled, others, showAllBatches]);
 
   const effectiveBatchId = useMemo(() => {
+    if (selectedBatchId === ALL_STUDENTS_BATCH_ID) {
+      return ALL_STUDENTS_BATCH_ID;
+    }
     if (selectedBatchId && batches.some((b) => b.id === selectedBatchId)) {
       return selectedBatchId;
     }
     return availableBatches[0]?.id ?? batches[0]?.id ?? '';
   }, [selectedBatchId, batches, availableBatches]);
 
+  const isAllStudentsMode = effectiveBatchId === ALL_STUDENTS_BATCH_ID;
   const sessionKey = `${selectedDate}::${effectiveBatchId}`;
 
-  const batchStudents = useMemo(
-    () =>
-      students
-        .filter((s) => s.batchId === effectiveBatchId)
-        .sort((a, b) => a.name.localeCompare(b.name)),
-    [students, effectiveBatchId],
-  );
+  const batchStudents = useMemo(() => {
+    const list = isAllStudentsMode
+      ? students
+      : students.filter((s) => s.batchId === effectiveBatchId);
+    return [...list].sort((a, b) => a.name.localeCompare(b.name));
+  }, [students, effectiveBatchId, isAllStudentsMode]);
+
+  const recordsForDateByBatch = useMemo(() => {
+    const map = new Map<string, AttendanceRecord>();
+    for (const r of records) {
+      if (r.date === selectedDate) {
+        map.set(r.batchId, r);
+      }
+    }
+    return map;
+  }, [records, selectedDate]);
 
   const existingRecord = useMemo(
-    () => records.find((r) => r.date === selectedDate && r.batchId === effectiveBatchId),
-    [records, selectedDate, effectiveBatchId],
+    () => (isAllStudentsMode ? undefined : recordsForDateByBatch.get(effectiveBatchId)),
+    [isAllStudentsMode, recordsForDateByBatch, effectiveBatchId],
   );
 
-  const baseDraft = useMemo(
-    () => buildInitialDraft(batchStudents, existingRecord),
-    [batchStudents, existingRecord],
-  );
+  const isAlreadyMarked = useMemo(() => {
+    if (!isAllStudentsMode) return Boolean(existingRecord);
+    const activeBatchIds = Array.from(new Set(batchStudents.map((s) => s.batchId)));
+    return activeBatchIds.length > 0 && activeBatchIds.every((id) => recordsForDateByBatch.has(id));
+  }, [isAllStudentsMode, existingRecord, batchStudents, recordsForDateByBatch]);
+
+  const baseDraft = useMemo(() => {
+    if (!isAllStudentsMode) {
+      return buildInitialDraft(batchStudents, existingRecord);
+    }
+    const draft: Record<string, DraftStatus> = {};
+    for (const student of batchStudents) {
+      const rec = recordsForDateByBatch.get(student.batchId);
+      draft[student.id] = rec ? (rec.entries[student.id] ?? 'unmarked') : 'present';
+    }
+    return draft;
+  }, [isAllStudentsMode, batchStudents, existingRecord, recordsForDateByBatch]);
 
   const draftEntries = useMemo(() => {
     const overrides = draftOverrides[sessionKey];
@@ -146,27 +176,53 @@ export function useAttendanceMarking(
   const save = useCallback(async () => {
     if (isFutureDate || !effectiveBatchId || batchStudents.length === 0) return false;
 
-    const cleanEntries: Record<string, AttendanceStatus> = {};
-    for (const s of batchStudents) {
-      const val = draftEntries[s.id];
-      if (val === 'present' || val === 'absent') {
-        cleanEntries[s.id] = val;
-      }
-    }
-
     setSaving(true);
     setSaveError(null);
     try {
-      const saved = await saveAttendanceRecord(selectedDate, effectiveBatchId, cleanEntries);
-      setRecords((prev) => {
-        const idx = prev.findIndex((r) => r.id === saved.id);
-        if (idx >= 0) {
-          const next = [...prev];
-          next[idx] = saved;
-          return next;
+      if (!isAllStudentsMode) {
+        const cleanEntries: Record<string, AttendanceStatus> = {};
+        for (const s of batchStudents) {
+          const val = draftEntries[s.id];
+          if (val === 'present' || val === 'absent') {
+            cleanEntries[s.id] = val;
+          }
         }
-        return [...prev, saved];
-      });
+        const saved = await saveAttendanceRecord(selectedDate, effectiveBatchId, cleanEntries);
+        setRecords((prev) => {
+          const idx = prev.findIndex((r) => r.id === saved.id);
+          if (idx >= 0) {
+            const next = [...prev];
+            next[idx] = saved;
+            return next;
+          }
+          return [...prev, saved];
+        });
+      } else {
+        // Group entries by each student's batchId and save one Firestore doc per batch
+        const entriesByBatch = new Map<string, Record<string, AttendanceStatus>>();
+        for (const s of batchStudents) {
+          const val = draftEntries[s.id];
+          if (val !== 'present' && val !== 'absent') continue;
+          const map = entriesByBatch.get(s.batchId) ?? {};
+          map[s.id] = val;
+          entriesByBatch.set(s.batchId, map);
+        }
+        const savedList = await Promise.all(
+          Array.from(entriesByBatch.entries()).map(([bId, entries]) =>
+            saveAttendanceRecord(selectedDate, bId, entries),
+          ),
+        );
+        setRecords((prev) => {
+          const next = [...prev];
+          for (const saved of savedList) {
+            const idx = next.findIndex((r) => r.id === saved.id);
+            if (idx >= 0) next[idx] = saved;
+            else next.push(saved);
+          }
+          return next;
+        });
+      }
+
       setDraftOverrides((prev) => {
         const { [sessionKey]: _cleared, ...rest } = prev;
         return rest;
@@ -179,7 +235,15 @@ export function useAttendanceMarking(
     } finally {
       setSaving(false);
     }
-  }, [isFutureDate, effectiveBatchId, batchStudents, draftEntries, selectedDate, sessionKey]);
+  }, [
+    isFutureDate,
+    effectiveBatchId,
+    isAllStudentsMode,
+    batchStudents,
+    draftEntries,
+    selectedDate,
+    sessionKey,
+  ]);
 
   const discardUnsavedChanges = useCallback(() => {
     setDraftOverrides({});
@@ -208,6 +272,7 @@ export function useAttendanceMarking(
     availableBatches,
     batchStudents,
     existingRecord,
+    isAlreadyMarked,
     draftEntries,
     summary,
     isDirty,
