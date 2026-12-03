@@ -1,0 +1,511 @@
+import { AlertTriangle, Download, X } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { DatePickerField } from '../components/DatePickerField';
+import { ExportModal } from '../components/ExportModal';
+import { MonthPickerField } from '../components/MonthPickerField';
+import type { AttendanceRecord, Batch, Student } from '../types/attendance';
+import {
+  type DateRange,
+  getBatchStats,
+  getLowAttendanceStudents,
+  getMonthMatrix,
+  getOverallStats,
+  getStudentAbsentDates,
+  getStudentStats,
+} from '../utils/attendanceStats';
+import { getCurrentMonthValue, getMonthDateRange } from '../utils/dateUtils';
+
+interface RecordsPageProps {
+  batches: Batch[];
+  students: Student[];
+  records: AttendanceRecord[];
+  threshold: number;
+  onChangeThreshold: (threshold: number) => void;
+  onGoToAttendance: () => void;
+  onGoToBatches: () => void;
+}
+
+export function RecordsPage({
+  batches,
+  students,
+  records,
+  threshold,
+  onChangeThreshold,
+  onGoToAttendance,
+  onGoToBatches,
+}: RecordsPageProps) {
+  const [batchFilter, setBatchFilter] = useState<string>('all');
+  const [studentFilter, setStudentFilter] = useState<string>('all');
+  const [monthValue, setMonthValue] = useState<string>(() => getCurrentMonthValue());
+  const [useCustomRange, setUseCustomRange] = useState(false);
+  const [customStart, setCustomStart] = useState<string>('');
+  const [customEnd, setCustomEnd] = useState<string>('');
+  const [detailStudentId, setDetailStudentId] = useState<string | null>(null);
+  const [isExportOpen, setIsExportOpen] = useState(false);
+
+  const { year, month, startDate: monthStart, endDate: monthEnd } = useMemo(
+    () => getMonthDateRange(monthValue),
+    [monthValue],
+  );
+
+  const activeRange: DateRange = useMemo(
+    () =>
+      useCustomRange
+        ? { startDate: customStart || undefined, endDate: customEnd || undefined }
+        : { startDate: monthStart, endDate: monthEnd },
+    [useCustomRange, customStart, customEnd, monthStart, monthEnd],
+  );
+
+  const scopedRecords = useMemo(
+    () => (batchFilter === 'all' ? records : records.filter((r) => r.batchId === batchFilter)),
+    [records, batchFilter],
+  );
+
+  const scopedStudents = useMemo(() => {
+    return students
+      .filter((s) => (batchFilter === 'all' ? true : s.batchId === batchFilter))
+      .filter((s) => (studentFilter === 'all' ? true : s.id === studentFilter))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [students, batchFilter, studentFilter]);
+
+  const studentIds = useMemo(() => scopedStudents.map((s) => s.id), [scopedStudents]);
+
+  const overallStats = useMemo(
+    () => getOverallStats(scopedRecords, studentIds, activeRange),
+    [scopedRecords, studentIds, activeRange],
+  );
+
+  const lowAttendanceList = useMemo(
+    () => getLowAttendanceStudents(scopedStudents, scopedRecords, threshold, activeRange),
+    [scopedStudents, scopedRecords, threshold, activeRange],
+  );
+
+  const selectedBatchStats = useMemo(
+    () =>
+      batchFilter === 'all' ? null : getBatchStats(batchFilter, scopedRecords, activeRange),
+    [batchFilter, scopedRecords, activeRange],
+  );
+
+  const matrix = useMemo(
+    () => getMonthMatrix(studentIds, scopedRecords, year, month),
+    [studentIds, scopedRecords, year, month],
+  );
+
+  const detailStudent = useMemo(
+    () => students.find((s) => s.id === detailStudentId) ?? null,
+    [students, detailStudentId],
+  );
+
+  const detailStats = useMemo(
+    () => (detailStudent ? getStudentStats(detailStudent.id, records, activeRange) : null),
+    [detailStudent, records, activeRange],
+  );
+
+  const detailAbsentDates = useMemo(
+    () => (detailStudent ? getStudentAbsentDates(detailStudent.id, records, activeRange) : []),
+    [detailStudent, records, activeRange],
+  );
+
+  const batchMap = useMemo(() => new Map(batches.map((b) => [b.id, b.name])), [batches]);
+
+  if (batches.length === 0) {
+    return (
+      <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 text-center">
+        <p className="text-sm font-medium text-[var(--text-primary)]">No batches yet</p>
+        <p className="mt-1 text-xs text-[var(--text-secondary)]">
+          Create a batch and add students to start tracking attendance records.
+        </p>
+        <button
+          type="button"
+          onClick={onGoToBatches}
+          className="tap-toggle mt-4 inline-flex h-11 items-center rounded-xl bg-blue-700 px-5 text-sm font-semibold text-white hover:bg-blue-800 dark:bg-blue-600 dark:hover:bg-blue-500"
+        >
+          Create first batch
+        </button>
+      </section>
+    );
+  }
+
+  if (records.length === 0) {
+    return (
+      <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 text-center">
+        <p className="text-sm font-medium text-[var(--text-primary)]">No attendance records yet</p>
+        <p className="mt-1 text-xs text-[var(--text-secondary)]">
+          Mark your first class session to see percentages, monthly grids, and exports here.
+        </p>
+        <button
+          type="button"
+          onClick={onGoToAttendance}
+          className="tap-toggle mt-4 inline-flex h-11 items-center rounded-xl bg-blue-700 px-5 text-sm font-semibold text-white hover:bg-blue-800 dark:bg-blue-600 dark:hover:bg-blue-500"
+        >
+          Take attendance
+        </button>
+      </section>
+    );
+  }
+
+  return (
+    <div className="space-y-5">
+      {/* Top Summary Cards */}
+      <section className="grid grid-cols-3 gap-2.5">
+        <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3.5">
+          <p className="text-xs text-[var(--text-secondary)]">Overall %</p>
+          <p className="mt-1 text-xl font-semibold text-[var(--text-primary)] tabular-nums">
+            {overallStats.percentage === null ? 'N/A' : `${overallStats.percentage}%`}
+          </p>
+        </div>
+
+        <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3.5">
+          <p className="text-xs text-[var(--text-secondary)]">Classes marked</p>
+          <p className="mt-1 text-xl font-semibold text-[var(--text-primary)] tabular-nums">
+            {overallStats.totalClassesMarked}
+          </p>
+        </div>
+
+        <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3.5">
+          <p className="text-xs text-[var(--text-secondary)]">Below {threshold}%</p>
+          <p
+            className={`mt-1 text-xl font-semibold tabular-nums ${
+              lowAttendanceList.length > 0
+                ? 'text-red-600 dark:text-red-400'
+                : 'text-[var(--text-primary)]'
+            }`}
+          >
+            {lowAttendanceList.length}
+          </p>
+        </div>
+      </section>
+
+      {/* Filters */}
+      <section className="space-y-3 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-[var(--text-primary)]">Filters</h2>
+          <button
+            type="button"
+            onClick={() => setUseCustomRange((v) => !v)}
+            className="h-9 rounded-lg px-2 text-xs font-semibold text-blue-600 dark:text-blue-400"
+          >
+            {useCustomRange ? 'Use month picker' : 'Custom date range'}
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          <select
+            aria-label="Filter by batch"
+            value={batchFilter}
+            onChange={(e) => {
+              setBatchFilter(e.target.value);
+              setStudentFilter('all');
+            }}
+            className="h-12 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3 text-sm text-[var(--text-primary)]"
+          >
+            <option value="all">All batches</option>
+            {batches.map((b) => (
+              <option key={b.id} value={b.id}>
+                {b.name}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Filter by student"
+            value={studentFilter}
+            onChange={(e) => setStudentFilter(e.target.value)}
+            className="h-12 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3 text-sm text-[var(--text-primary)]"
+          >
+            <option value="all">All students</option>
+            {students
+              .filter((s) => (batchFilter === 'all' ? true : s.batchId === batchFilter))
+              .sort((a, b) => a.name.localeCompare(b.name))
+              .map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+          </select>
+        </div>
+
+        {!useCustomRange ? (
+          <div>
+            <label htmlFor="month-picker" className="mb-1 block text-xs text-[var(--text-secondary)]">
+              Month
+            </label>
+            <MonthPickerField
+              id="month-picker"
+              label="Month"
+              value={monthValue}
+              onChange={setMonthValue}
+            />
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <div>
+              <label htmlFor="custom-start" className="mb-1 block text-xs text-[var(--text-secondary)]">
+                From
+              </label>
+              <DatePickerField
+                id="custom-start"
+                label="From date"
+                value={customStart}
+                onChange={setCustomStart}
+                heightClass="h-12"
+              />
+            </div>
+            <div>
+              <label htmlFor="custom-end" className="mb-1 block text-xs text-[var(--text-secondary)]">
+                To
+              </label>
+              <DatePickerField
+                id="custom-end"
+                label="To date"
+                value={customEnd}
+                onChange={setCustomEnd}
+                heightClass="h-12"
+              />
+            </div>
+          </div>
+        )}
+
+        <button
+          type="button"
+          onClick={() => setIsExportOpen(true)}
+          className="tap-toggle inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-blue-700 px-4 text-sm font-semibold text-white hover:bg-blue-800 dark:bg-blue-600 dark:hover:bg-blue-500"
+        >
+          <Download className="h-4 w-4" />
+          <span>Export Excel (.xlsx) or CSV</span>
+        </button>
+
+        {selectedBatchStats && (
+          <p className="text-xs text-[var(--text-secondary)] tabular-nums">
+            Batch average: <strong className="text-[var(--text-primary)]">{selectedBatchStats.percentage === null ? 'N/A' : `${selectedBatchStats.percentage}%`}</strong> ({selectedBatchStats.totalMarkedDays} classes)
+          </p>
+        )}
+      </section>
+
+      {/* Monthly Day-by-Day Grid */}
+      <section className="space-y-2.5">
+        <div className="flex items-center justify-between">
+          <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+            Monthly Attendance Grid ({monthValue})
+          </h2>
+          <span className="text-xs text-[var(--text-secondary)]">Tap a student for details</span>
+        </div>
+
+        {scopedStudents.length === 0 ? (
+          <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 text-sm text-[var(--text-secondary)]">
+            No students in this filter.
+          </div>
+        ) : (
+          <div className="themed-scroll overflow-x-auto rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+            <table className="w-max min-w-full border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)]">
+                  <th className="sticky left-0 z-10 bg-[var(--bg-subtle)] px-3 py-2.5 text-left font-semibold text-[var(--text-primary)]">
+                    Student
+                  </th>
+                  <th className="px-2.5 py-2.5 text-right font-semibold text-[var(--text-secondary)]">
+                    %
+                  </th>
+                  {matrix.days.map((day) => (
+                    <th
+                      key={day}
+                      className="min-w-[28px] px-1 py-2.5 text-center font-medium text-[var(--text-secondary)] tabular-nums"
+                    >
+                      {day}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--border-hairline)]">
+                {scopedStudents.map((student) => {
+                  const stats = getStudentStats(student.id, scopedRecords, activeRange);
+                  const isLow = stats.percentage !== null && stats.percentage < threshold;
+                  const row = matrix.rows[student.id] ?? {};
+                  return (
+                    <tr key={student.id}>
+                      <td className="sticky left-0 z-10 bg-[var(--bg-surface)] px-3 py-2.5">
+                        <button
+                          type="button"
+                          onClick={() => setDetailStudentId(student.id)}
+                          className="max-w-[130px] truncate text-left font-medium text-blue-600 hover:underline dark:text-blue-400"
+                        >
+                          {student.name}
+                        </button>
+                      </td>
+                      <td
+                        className={`px-2.5 py-2.5 text-right font-semibold tabular-nums ${
+                          stats.percentage === null
+                            ? 'text-[var(--text-secondary)]'
+                            : isLow
+                              ? 'text-red-600 dark:text-red-400'
+                              : 'text-emerald-700 dark:text-emerald-400'
+                        }`}
+                      >
+                        {stats.percentage === null ? 'N/A' : `${stats.percentage}%`}
+                      </td>
+                      {matrix.days.map((day) => {
+                        const cell = row[day] ?? '-';
+                        const cellClass =
+                          cell === 'P'
+                            ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300'
+                            : cell === 'A'
+                              ? 'bg-red-100 text-red-800 dark:bg-red-950/70 dark:text-red-300'
+                              : 'text-[var(--text-secondary)]';
+                        return (
+                          <td key={day} className="px-0.5 py-1.5 text-center tabular-nums">
+                            <span
+                              className={`inline-flex h-6 w-6 items-center justify-center rounded font-semibold ${cellClass}`}
+                            >
+                              {cell}
+                            </span>
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {/* Low Attendance List & Threshold Setting */}
+      <section className="space-y-3 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+            <h2 className="text-sm font-semibold text-[var(--text-primary)]">Low attendance</h2>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <label htmlFor="threshold-setting" className="text-xs text-[var(--text-secondary)]">
+              Threshold
+            </label>
+            <input
+              id="threshold-setting"
+              type="number"
+              min={1}
+              max={100}
+              value={threshold}
+              onChange={(e) => {
+                const val = Number(e.target.value);
+                if (Number.isFinite(val) && val >= 1 && val <= 100) {
+                  onChangeThreshold(val);
+                }
+              }}
+              className="h-9 w-16 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2 text-center text-xs font-semibold text-[var(--text-primary)] tabular-nums"
+            />
+            <span className="text-xs text-[var(--text-secondary)]">%</span>
+          </div>
+        </div>
+
+        {lowAttendanceList.length === 0 ? (
+          <p className="text-sm text-[var(--text-secondary)]">
+            No students below {threshold}% in this range.
+          </p>
+        ) : (
+          <div className="divide-y divide-[var(--border-hairline)]">
+            {lowAttendanceList.map(({ student, stats }) => (
+              <button
+                key={student.id}
+                type="button"
+                onClick={() => setDetailStudentId(student.id)}
+                className="flex w-full items-center justify-between gap-3 py-2.5 text-left"
+              >
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-medium text-[var(--text-primary)]">
+                    {student.name}
+                  </p>
+                  <p className="text-xs text-[var(--text-secondary)] tabular-nums">
+                    {batchMap.get(student.batchId) ?? ''} · {stats.absentCount} absent
+                  </p>
+                </div>
+                <span className="rounded-lg bg-red-100 px-2.5 py-1 text-xs font-bold text-red-800 tabular-nums dark:bg-red-950/60 dark:text-red-300">
+                  {stats.percentage}%
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* Student Detail Modal */}
+      {detailStudent && detailStats && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="student-detail-title"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4"
+        >
+          <div className="w-full max-w-md rounded-t-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 shadow-xl sm:rounded-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 id="student-detail-title" className="text-base font-semibold text-[var(--text-primary)]">
+                  {detailStudent.name}
+                </h3>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  {batchMap.get(detailStudent.batchId) ?? ''}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDetailStudentId(null)}
+                aria-label="Close student detail"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-4 grid grid-cols-3 gap-2">
+              <div className="rounded-xl bg-[var(--bg-subtle)] p-3 text-center">
+                <p className="text-[11px] text-[var(--text-secondary)]">Attendance</p>
+                <p className="mt-0.5 text-base font-bold text-[var(--text-primary)] tabular-nums">
+                  {detailStats.percentage === null ? 'N/A' : `${detailStats.percentage}%`}
+                </p>
+              </div>
+              <div className="rounded-xl bg-[var(--bg-subtle)] p-3 text-center">
+                <p className="text-[11px] text-[var(--text-secondary)]">Present</p>
+                <p className="mt-0.5 text-base font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                  {detailStats.presentCount}
+                </p>
+              </div>
+              <div className="rounded-xl bg-[var(--bg-subtle)] p-3 text-center">
+                <p className="text-[11px] text-[var(--text-secondary)]">Absent</p>
+                <p className="mt-0.5 text-base font-bold text-red-600 dark:text-red-400 tabular-nums">
+                  {detailStats.absentCount}
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-4">
+              <p className="text-xs font-semibold text-[var(--text-secondary)]">Absent dates</p>
+              {detailAbsentDates.length === 0 ? (
+                <p className="mt-1.5 text-sm text-[var(--text-secondary)]">No absences in this range.</p>
+              ) : (
+                <ul className="mt-2 flex max-h-40 flex-wrap gap-1.5 overflow-y-auto">
+                  {detailAbsentDates.map((d) => (
+                    <li
+                      key={d}
+                      className="rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-xs font-medium text-red-800 tabular-nums dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-300"
+                    >
+                      {d}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+      <ExportModal
+        isOpen={isExportOpen}
+        onClose={() => setIsExportOpen(false)}
+        batches={batches}
+        students={students}
+        records={records}
+      />
+    </div>
+  );
+}

@@ -1,0 +1,225 @@
+import { useCallback, useMemo, useState } from 'react';
+import { getAttendanceRecords, saveAttendanceRecord } from '../storage/db';
+import type { AttendanceRecord, AttendanceStatus, Batch, Student } from '../types/attendance';
+import { getTodayIsoDate, isFutureIsoDate, splitBatchesByWeekday } from '../utils/dateUtils';
+
+export type DraftStatus = AttendanceStatus | 'unmarked';
+
+export function buildInitialDraft(
+  batchStudents: Student[],
+  existingRecord: AttendanceRecord | undefined,
+): Record<string, DraftStatus> {
+  const draft: Record<string, DraftStatus> = {};
+  for (const student of batchStudents) {
+    if (existingRecord) {
+      // Students added after attendance was saved stay unmarked, not absent.
+      draft[student.id] = existingRecord.entries[student.id] ?? 'unmarked';
+    } else {
+      draft[student.id] = 'present';
+    }
+  }
+  return draft;
+}
+
+export function useAttendanceMarking(
+  batches: Batch[],
+  students: Student[],
+  initialBatchId?: string,
+) {
+  const [records, setRecords] = useState<AttendanceRecord[]>([]);
+  const [selectedDate, setSelectedDate] = useState<string>(() => getTodayIsoDate());
+  const [showAllBatches, setShowAllBatches] = useState(false);
+  const [selectedBatchId, setSelectedBatchId] = useState<string>(() => initialBatchId ?? '');
+  const [draftOverrides, setDraftOverrides] = useState<Record<string, Record<string, DraftStatus>>>(
+    {},
+  );
+  const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+
+  const { scheduled, others } = useMemo(
+    () => splitBatchesByWeekday(batches, selectedDate),
+    [batches, selectedDate],
+  );
+
+  // Scheduled batches first; include others when "All batches" is enabled or no batches match the day.
+  const availableBatches = useMemo(() => {
+    if (showAllBatches || scheduled.length === 0) {
+      return [...scheduled, ...others];
+    }
+    return scheduled;
+  }, [scheduled, others, showAllBatches]);
+
+  const effectiveBatchId = useMemo(() => {
+    if (selectedBatchId && batches.some((b) => b.id === selectedBatchId)) {
+      return selectedBatchId;
+    }
+    return availableBatches[0]?.id ?? batches[0]?.id ?? '';
+  }, [selectedBatchId, batches, availableBatches]);
+
+  const sessionKey = `${selectedDate}::${effectiveBatchId}`;
+
+  const batchStudents = useMemo(
+    () =>
+      students
+        .filter((s) => s.batchId === effectiveBatchId)
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    [students, effectiveBatchId],
+  );
+
+  const existingRecord = useMemo(
+    () => records.find((r) => r.date === selectedDate && r.batchId === effectiveBatchId),
+    [records, selectedDate, effectiveBatchId],
+  );
+
+  const baseDraft = useMemo(
+    () => buildInitialDraft(batchStudents, existingRecord),
+    [batchStudents, existingRecord],
+  );
+
+  const draftEntries = useMemo(() => {
+    const overrides = draftOverrides[sessionKey];
+    if (!overrides) return baseDraft;
+    return { ...baseDraft, ...overrides };
+  }, [baseDraft, draftOverrides, sessionKey]);
+
+  const isDirty = useMemo(() => {
+    if (!effectiveBatchId || batchStudents.length === 0) return false;
+    return batchStudents.some((s) => draftEntries[s.id] !== baseDraft[s.id]);
+  }, [effectiveBatchId, batchStudents, draftEntries, baseDraft]);
+
+  const isFutureDate = isFutureIsoDate(selectedDate);
+
+  const summary = useMemo(() => {
+    let present = 0;
+    let absent = 0;
+    for (const s of batchStudents) {
+      const status = draftEntries[s.id];
+      if (status === 'present') present += 1;
+      else if (status === 'absent') absent += 1;
+    }
+    return { present, absent, total: batchStudents.length };
+  }, [batchStudents, draftEntries]);
+
+  const changeDate = useCallback((nextDate: string) => {
+    setSelectedDate(nextDate);
+    setSavedNotice(null);
+  }, []);
+
+  const changeBatch = useCallback((nextBatchId: string) => {
+    setSelectedBatchId(nextBatchId);
+    setSavedNotice(null);
+  }, []);
+
+  const toggleStudent = useCallback(
+    (studentId: string) => {
+      const current = draftEntries[studentId] ?? 'present';
+      // Unmarked -> Present -> Absent -> Present
+      const next: DraftStatus = current === 'present' ? 'absent' : 'present';
+      setDraftOverrides((prev) => ({
+        ...prev,
+        [sessionKey]: {
+          ...(prev[sessionKey] ?? {}),
+          [studentId]: next,
+        },
+      }));
+      setSavedNotice(null);
+    },
+    [draftEntries, sessionKey],
+  );
+
+  const markAll = useCallback(
+    (status: AttendanceStatus) => {
+      const next: Record<string, DraftStatus> = {};
+      for (const s of batchStudents) {
+        next[s.id] = status;
+      }
+      setDraftOverrides((prev) => ({
+        ...prev,
+        [sessionKey]: next,
+      }));
+      setSavedNotice(null);
+    },
+    [batchStudents, sessionKey],
+  );
+
+  const save = useCallback(async () => {
+    if (isFutureDate || !effectiveBatchId || batchStudents.length === 0) return false;
+
+    const cleanEntries: Record<string, AttendanceStatus> = {};
+    for (const s of batchStudents) {
+      const val = draftEntries[s.id];
+      if (val === 'present' || val === 'absent') {
+        cleanEntries[s.id] = val;
+      }
+    }
+
+    setSaving(true);
+    setSaveError(null);
+    try {
+      const saved = await saveAttendanceRecord(selectedDate, effectiveBatchId, cleanEntries);
+      setRecords((prev) => {
+        const idx = prev.findIndex((r) => r.id === saved.id);
+        if (idx >= 0) {
+          const next = [...prev];
+          next[idx] = saved;
+          return next;
+        }
+        return [...prev, saved];
+      });
+      setDraftOverrides((prev) => {
+        const { [sessionKey]: _cleared, ...rest } = prev;
+        return rest;
+      });
+      setSavedNotice(`Attendance saved for ${selectedDate}.`);
+      return true;
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'Failed to save attendance.');
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  }, [isFutureDate, effectiveBatchId, batchStudents, draftEntries, selectedDate, sessionKey]);
+
+  const discardUnsavedChanges = useCallback(() => {
+    setDraftOverrides({});
+    setSavedNotice(null);
+    setSaveError(null);
+  }, []);
+
+  const reloadRecords = useCallback(async () => {
+    const fresh = await getAttendanceRecords();
+    setRecords(fresh);
+    setDraftOverrides({});
+    setSavedNotice(null);
+    setSaveError(null);
+  }, []);
+
+  return {
+    records,
+    selectedDate,
+    changeDate,
+    effectiveBatchId,
+    changeBatch,
+    showAllBatches,
+    setShowAllBatches,
+    scheduledBatches: scheduled,
+    otherBatches: others,
+    availableBatches,
+    batchStudents,
+    existingRecord,
+    draftEntries,
+    summary,
+    isDirty,
+    isFutureDate,
+    savedNotice,
+    saving,
+    saveError,
+    toggleStudent,
+    markAllPresent: () => markAll('present'),
+    markAllAbsent: () => markAll('absent'),
+    save,
+    discardUnsavedChanges,
+    reloadRecords,
+  };
+}
