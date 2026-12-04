@@ -1,6 +1,6 @@
 import { BarChart3, CheckSquare, Home, Users } from 'lucide-react';
 
-export type AppRoute = 'dashboard' | 'students' | 'batches' | 'attendance' | 'records';
+export type AppRoute = 'dashboard' | 'students' | 'batches' | 'attendance' | 'records' | 'fees';
 
 interface BottomNavProps {
   activeRoute: AppRoute;
@@ -18,7 +18,7 @@ export function BottomNav({ activeRoute, onNavigate }: BottomNavProps) {
   return (
     <nav
       aria-label="Primary navigation"
-      className="fixed inset-x-0 bottom-0 z-30 border-t border-[var(--border-hairline)] bg-[var(--bg-surface)]/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-sm"
+      className="glass fixed inset-x-0 bottom-0 z-30 border-x-0 border-b-0 pb-[env(safe-area-inset-bottom)] lg:hidden"
     >
       <div className="mx-auto grid max-w-2xl grid-cols-4 px-2">
         {NAV_ITEMS.map((item) => {
@@ -51,5 +51,39 @@ export function BottomNav({ activeRoute, onNavigate }: BottomNavProps) {
         })}
       </div>
     </nav>
+  );
+}
+
+export function DesktopSidebar({ activeRoute, onNavigate }: BottomNavProps) {
+  return (
+    <aside
+      aria-label="Desktop navigation"
+      className="hidden lg:sticky lg:top-20 lg:flex lg:w-52 lg:shrink-0 lg:flex-col"
+    >
+      <nav className="glass flex flex-col gap-1 rounded-2xl p-2">
+        {NAV_ITEMS.map((item) => {
+          const Icon = item.icon;
+          const isActive =
+            activeRoute === item.id || (item.id === 'students' && activeRoute === 'batches');
+
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => onNavigate(item.id)}
+              aria-current={isActive ? 'page' : undefined}
+              className={`tap-toggle flex h-11 items-center gap-3 rounded-xl px-3 text-sm font-semibold ${
+                isActive
+                  ? 'bg-blue-600/12 text-blue-700 dark:bg-blue-400/15 dark:text-blue-400'
+                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]/60 hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <Icon className="h-4 w-4 shrink-0" strokeWidth={isActive ? 2.3 : 1.8} />
+              <span>{item.label}</span>
+            </button>
+          );
+        })}
+      </nav>
+    </aside>
   );
 }

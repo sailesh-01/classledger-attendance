@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { AttendanceRecord, Batch, Student } from '../types/attendance';
+import type { AttendanceRecord, Batch, Holiday, Student } from '../types/attendance';
 import {
   buildCombinedRegisterPages,
   buildRegisterPages,
@@ -216,5 +216,39 @@ describe('registerBuilder', () => {
     expect(pages).toHaveLength(1);
     expect(pages[0].rows).toHaveLength(2);
     expect(pages[0].rows.every((r) => r.className === 'Class 10 Maths')).toBe(true);
+  });
+
+  it('outputs H in grey cells for holidays (excluded from totals) and includes student remarks', () => {
+    const holidays: Holiday[] = [
+      { id: '2026-12-02_all', date: '2026-12-02', scope: 'all', reason: 'Holiday', createdAt: '' },
+    ];
+    const notedStudents: Student[] = [
+      { ...students[1], remarks: 'Needs extra practice' },
+    ];
+    const recs: AttendanceRecord[] = [
+      { id: 'r1', date: '2026-12-02', batchId: 'b1', entries: { s1: 'absent' }, updatedAt: '' },
+      { id: 'r2', date: '2026-12-04', batchId: 'b1', entries: { s1: 'present' }, updatedAt: '' },
+    ];
+
+    const pages = buildRegisterPages({
+      batches: [batch],
+      students: notedStudents,
+      records: recs,
+      holidays,
+      startDate: '2026-12-01',
+      endDate: '2026-12-05',
+    });
+
+    const page = pages[0];
+    expect(page.days[1].isGrey).toBe(true);
+    expect(page.rows[0].dayCells[1]).toBe('H');
+    expect(page.rows[0].totalPresent).toBe(1);
+    expect(page.rows[0].totalAbsent).toBe(0);
+    expect(page.rows[0].percentageLabel).toBe('100%');
+    expect(page.dailyPresent[1]).toBe('');
+
+    const grid = toRegister2DArray(page);
+    const studentRow = grid[4];
+    expect(studentRow[studentRow.length - 1]).toBe('Needs extra practice');
   });
 });

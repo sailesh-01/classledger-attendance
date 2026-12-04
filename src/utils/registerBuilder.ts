@@ -1,6 +1,11 @@
-import type { AttendanceRecord, Batch, Student, Weekday } from '../types/attendance';
+import type { AttendanceRecord, Batch, Holiday, Student, Weekday } from '../types/attendance';
+import {
+  getHolidayForBatchDate,
+  isStudentActiveInRange,
+  isStudentActiveOnDate,
+} from './studentFilters';
 
-export type RegisterCell = 'P' | 'A' | '';
+export type RegisterCell = 'P' | 'A' | 'H' | '';
 
 export interface RegisterDayMeta {
   day: number;
@@ -14,6 +19,7 @@ export interface RegisterStudentRow {
   studentId: string;
   studentName: string;
   className?: string;
+  remarks?: string;
   rowGreyFlags?: boolean[];
   dayCells: RegisterCell[];
   totalPresent: number;
@@ -81,17 +87,18 @@ export function buildRegisterPages(options: {
   batches: Batch[];
   students: Student[];
   records: AttendanceRecord[];
+  holidays?: Holiday[];
   startDate: string;
   endDate: string;
 }): RegisterPage[] {
-  const { batches, students, records, startDate, endDate } = options;
+  const { batches, students, records, holidays = [], startDate, endDate } = options;
   if (!startDate || !endDate || startDate > endDate) return [];
 
   const months = enumerateMonths(startDate, endDate);
   const pages: RegisterPage[] = [];
 
   for (const batch of batches) {
-    const batchStudents = students
+    const allBatchStudents = students
       .filter((s) => s.batchId === batch.id)
       .sort((a, b) => a.name.localeCompare(b.name));
 
@@ -105,23 +112,32 @@ export function buildRegisterPages(options: {
     for (const { year, month } of months) {
       const daysInMonth = new Date(year, month, 0).getDate();
       const monthStr = String(month).padStart(2, '0');
+      const monthStart = `${year}-${monthStr}-01`;
+      const monthEnd = `${year}-${monthStr}-${String(daysInMonth).padStart(2, '0')}`;
       const monthLabel = `${SHORT_MONTHS[month - 1]} ${year}`;
       const fullMonthLabel = new Date(year, month - 1, 1).toLocaleDateString('en-US', {
         month: 'long',
         year: 'numeric',
       });
 
+      const batchStudents = allBatchStudents.filter((s) =>
+        isStudentActiveInRange(s, monthStart, monthEnd),
+      );
+
       const days: RegisterDayMeta[] = [];
+      const holidayByDayIdx: boolean[] = [];
       for (let day = 1; day <= daysInMonth; day += 1) {
         const isoDate = `${year}-${monthStr}-${String(day).padStart(2, '0')}`;
         const jsDay = new Date(year, month - 1, day).getDay();
         const weekdayName = WEEKDAY_NAMES[jsDay];
         const inRange = isoDate >= startDate && isoDate <= endDate;
+        const isHoliday = inRange && Boolean(getHolidayForBatchDate(holidays, isoDate, batch.id));
         const hasSavedRecord = batchRecordsByDate.has(isoDate);
         const isScheduled = batch.days.includes(weekdayName);
 
-        // Grey if outside range, OR if not a scheduled class day and no extra-class record exists
-        const isGrey = !inRange || (!isScheduled && !hasSavedRecord);
+        holidayByDayIdx.push(isHoliday);
+        // Grey if outside range, holiday, OR non-scheduled without extra-class record
+        const isGrey = !inRange || isHoliday || (!isScheduled && !hasSavedRecord);
 
         days.push({
           day,
@@ -143,6 +159,12 @@ export function buildRegisterPages(options: {
         const dayCells: RegisterCell[] = days.map((d, dayIdx) => {
           if (d.isoDate < startDate || d.isoDate > endDate) {
             return '';
+          }
+          if (!isStudentActiveOnDate(student, d.isoDate)) {
+            return '';
+          }
+          if (holidayByDayIdx[dayIdx]) {
+            return 'H';
           }
           const rec = batchRecordsByDate.get(d.isoDate);
           const status = rec?.entries[student.id];
@@ -169,6 +191,7 @@ export function buildRegisterPages(options: {
           sNo: idx + 1,
           studentId: student.id,
           studentName: student.name,
+          remarks: student.remarks ?? '',
           dayCells,
           totalPresent,
           totalAbsent,
@@ -207,20 +230,21 @@ export function buildRegisterPages(options: {
 
 /**
  * Builds combined attendance-notebook register pages: one page per month across all batches,
- * sorted naturally by class name then student name, with per-row non-class shading.
+ * sorted naturally by class name then student name, with per-row non-class & holiday shading.
  */
 export function buildCombinedRegisterPages(options: {
   batches: Batch[];
   students: Student[];
   records: AttendanceRecord[];
+  holidays?: Holiday[];
   startDate: string;
   endDate: string;
 }): RegisterPage[] {
-  const { batches, students, records, startDate, endDate } = options;
+  const { batches, students, records, holidays = [], startDate, endDate } = options;
   if (!startDate || !endDate || startDate > endDate) return [];
 
   const batchMap = new Map(batches.map((b) => [b.id, b]));
-  const sortedStudents = [...students]
+  const sortedAllStudents = [...students]
     .filter((s) => batchMap.has(s.batchId))
     .sort((a, b) => {
       const classA = batchMap.get(a.batchId)?.name ?? '';
@@ -233,7 +257,6 @@ export function buildCombinedRegisterPages(options: {
       return a.name.localeCompare(b.name);
     });
 
-  // Index records by `${batchId}::${date}` for O(1) lookup
   const recordByBatchDate = new Map<string, AttendanceRecord>();
   for (const rec of records) {
     recordByBatchDate.set(`${rec.batchId}::${rec.date}`, rec);
@@ -245,11 +268,17 @@ export function buildCombinedRegisterPages(options: {
   for (const { year, month } of months) {
     const daysInMonth = new Date(year, month, 0).getDate();
     const monthStr = String(month).padStart(2, '0');
+    const monthStart = `${year}-${monthStr}-01`;
+    const monthEnd = `${year}-${monthStr}-${String(daysInMonth).padStart(2, '0')}`;
     const monthLabel = `${SHORT_MONTHS[month - 1]} ${year}`;
     const fullMonthLabel = new Date(year, month - 1, 1).toLocaleDateString('en-US', {
       month: 'long',
       year: 'numeric',
     });
+
+    const sortedStudents = sortedAllStudents.filter((s) =>
+      isStudentActiveInRange(s, monthStart, monthEnd),
+    );
 
     const days: RegisterDayMeta[] = [];
     const weekdayNamesByDay: Weekday[] = [];
@@ -267,7 +296,7 @@ export function buildCombinedRegisterPages(options: {
 
     const dailyPresentCounts = new Array<number>(daysInMonth).fill(0);
     const dailyAbsentCounts = new Array<number>(daysInMonth).fill(0);
-    const dayHasAnyNonGreyRow = new Array<boolean>(daysInMonth).fill(false);
+    const dayHasAnyActiveClassRow = new Array<boolean>(daysInMonth).fill(false);
 
     const rows: RegisterStudentRow[] = sortedStudents.map((student, idx) => {
       const batch = batchMap.get(student.batchId)!;
@@ -277,16 +306,19 @@ export function buildCombinedRegisterPages(options: {
 
       const dayCells: RegisterCell[] = days.map((d, dayIdx) => {
         const inRange = d.isoDate >= startDate && d.isoDate <= endDate;
+        const isHoliday = inRange && Boolean(getHolidayForBatchDate(holidays, d.isoDate, batch.id));
         const rec = recordByBatchDate.get(`${batch.id}::${d.isoDate}`);
         const isScheduled = batch.days.includes(weekdayNamesByDay[dayIdx]);
-        const isGrey = !inRange || (!isScheduled && !rec);
+        const isGrey = !inRange || isHoliday || (!isScheduled && !rec);
         rowGreyFlags.push(isGrey);
 
         if (!isGrey) {
-          dayHasAnyNonGreyRow[dayIdx] = true;
+          dayHasAnyActiveClassRow[dayIdx] = true;
         }
 
-        if (!inRange) return '';
+        if (!inRange || !isStudentActiveOnDate(student, d.isoDate)) return '';
+        if (isHoliday) return 'H';
+
         const status = rec?.entries[student.id];
         if (status === 'present') {
           totalPresent += 1;
@@ -310,6 +342,7 @@ export function buildCombinedRegisterPages(options: {
         studentId: student.id,
         studentName: student.name,
         className: batch.name,
+        remarks: student.remarks ?? '',
         rowGreyFlags,
         dayCells,
         totalPresent,
@@ -319,10 +352,10 @@ export function buildCombinedRegisterPages(options: {
     });
 
     const dailyPresent: Array<number | ''> = days.map((d, idx) =>
-      d.isGrey || (rows.length > 0 && !dayHasAnyNonGreyRow[idx]) ? '' : dailyPresentCounts[idx],
+      d.isGrey || (rows.length > 0 && !dayHasAnyActiveClassRow[idx]) ? '' : dailyPresentCounts[idx],
     );
     const dailyAbsent: Array<number | ''> = days.map((d, idx) =>
-      d.isGrey || (rows.length > 0 && !dayHasAnyNonGreyRow[idx]) ? '' : dailyAbsentCounts[idx],
+      d.isGrey || (rows.length > 0 && !dayHasAnyActiveClassRow[idx]) ? '' : dailyAbsentCounts[idx],
     );
 
     pages.push({
@@ -403,7 +436,7 @@ export function toRegister2DArray(page: RegisterPage): Array<Array<string | numb
           r.totalPresent,
           r.totalAbsent,
           r.percentageLabel,
-          '',
+          r.remarks ?? '',
         ]
       : [
           r.sNo,
@@ -412,7 +445,7 @@ export function toRegister2DArray(page: RegisterPage): Array<Array<string | numb
           r.totalPresent,
           r.totalAbsent,
           r.percentageLabel,
-          '',
+          r.remarks ?? '',
         ],
   );
 

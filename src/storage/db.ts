@@ -2,6 +2,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   getDocs,
   query,
   setDoc,
@@ -15,15 +16,22 @@ import type {
   AttendanceStatus,
   Batch,
   DbSnapshot,
+  FeeStatus,
+  Holiday,
+  MonthlyFeeDoc,
   Student,
+  StudentFeeEntry,
   ThemeMode,
   Weekday,
 } from '../types/attendance';
+
+export const MAX_REMARKS_LENGTH = 80;
 
 // Single storage module backed by Cloud Firestore under users/{uid}/.
 const THEME_KEY = 'classledger_theme_v1';
 const THRESHOLD_KEY = 'classledger_threshold_v1';
 const COMBINE_EXPORT_KEY = 'classledger_combine_export_v1';
+const REDUCE_EFFECTS_KEY = 'classledger_reduce_effects_v1';
 const SCHEMA_VERSION = 1;
 
 const VALID_DAYS = new Set<Weekday>(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']);
@@ -60,9 +68,27 @@ function attendanceCol(uid: string) {
   return collection(requireFirebase().db, 'users', uid, 'attendance');
 }
 
+function holidaysCol(uid: string) {
+  return collection(requireFirebase().db, 'users', uid, 'holidays');
+}
+
+function feesCol(uid: string) {
+  return collection(requireFirebase().db, 'users', uid, 'fees');
+}
+
+function sanitizeMonthlyFee(raw: unknown): number | undefined {
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < 0) return undefined;
+  return Math.round(raw * 100) / 100;
+}
+
 /** Deterministic Firestore document ID: {batchId}_{YYYY-MM-DD}. */
 export function getAttendanceDocId(batchId: string, date: string): string {
   return `${batchId}_${date}`;
+}
+
+/** Deterministic Firestore document ID: {YYYY-MM-DD}_{scope}. */
+export function getHolidayDocId(date: string, scope: string): string {
+  return `${date}_${scope}`;
 }
 
 export function toFirestoreAttendanceMap(
@@ -142,6 +168,16 @@ export function validateSnapshot(raw: unknown): DbSnapshot {
       phone: typeof item.phone === 'string' ? item.phone : '',
       parentPhone: typeof item.parentPhone === 'string' ? item.parentPhone : '',
       batchId: item.batchId,
+      monthlyFee: sanitizeMonthlyFee(item.monthlyFee),
+      archived: item.archived === true ? true : undefined,
+      archivedAt:
+        typeof item.archivedAt === 'string' && ISO_DATE_RE.test(item.archivedAt)
+          ? item.archivedAt
+          : undefined,
+      remarks:
+        typeof item.remarks === 'string' && item.remarks.trim()
+          ? item.remarks.trim().slice(0, MAX_REMARKS_LENGTH)
+          : undefined,
       createdAt: typeof item.createdAt === 'string' ? item.createdAt : new Date().toISOString(),
     };
   });
@@ -174,12 +210,37 @@ export function validateSnapshot(raw: unknown): DbSnapshot {
     };
   });
 
+  const holidays: Holiday[] = Array.isArray(raw.holidays)
+    ? raw.holidays.map((item, idx) => {
+        if (
+          !isObject(item) ||
+          typeof item.date !== 'string' ||
+          !ISO_DATE_RE.test(item.date) ||
+          typeof item.scope !== 'string' ||
+          !item.scope.trim()
+        ) {
+          throw new Error(`Invalid holiday at index ${idx}.`);
+        }
+        return {
+          id:
+            typeof item.id === 'string' && item.id.trim()
+              ? item.id
+              : getHolidayDocId(item.date, item.scope),
+          date: item.date,
+          scope: item.scope.trim(),
+          reason: typeof item.reason === 'string' ? item.reason.trim() : '',
+          createdAt: typeof item.createdAt === 'string' ? item.createdAt : new Date().toISOString(),
+        };
+      })
+    : [];
+
   return {
     version: typeof raw.version === 'number' ? raw.version : SCHEMA_VERSION,
     exportedAt: typeof raw.exportedAt === 'string' ? raw.exportedAt : new Date().toISOString(),
     batches,
     students,
     records,
+    holidays,
   };
 }
 
@@ -248,15 +309,21 @@ export async function createStudent(input: {
   phone: string;
   parentPhone: string;
   batchId: string;
+  monthlyFee?: number;
+  remarks?: string;
 }): Promise<Student> {
   const { uid } = requireFirebase();
   const id = generateId('stu');
+  const trimmedRemarks = input.remarks?.trim().slice(0, MAX_REMARKS_LENGTH) || '';
+  const fee = sanitizeMonthlyFee(input.monthlyFee);
   const student: Student = {
     id,
     name: input.name.trim(),
     phone: input.phone.trim(),
     parentPhone: input.parentPhone.trim(),
     batchId: input.batchId,
+    ...(fee !== undefined ? { monthlyFee: fee } : {}),
+    ...(trimmedRemarks ? { remarks: trimmedRemarks } : {}),
     createdAt: new Date().toISOString(),
   };
   await setDoc(doc(studentsCol(uid), id), student);
@@ -265,22 +332,125 @@ export async function createStudent(input: {
 
 export async function updateStudent(
   id: string,
-  input: { name: string; phone: string; parentPhone: string; batchId: string },
+  input: {
+    name: string;
+    phone: string;
+    parentPhone: string;
+    batchId: string;
+    monthlyFee?: number;
+    remarks?: string;
+  },
 ): Promise<Student> {
   const { uid } = requireFirebase();
+  const trimmedRemarks = input.remarks?.trim().slice(0, MAX_REMARKS_LENGTH) ?? '';
+  const fee = sanitizeMonthlyFee(input.monthlyFee);
   const payload = {
     name: input.name.trim(),
     phone: input.phone.trim(),
     parentPhone: input.parentPhone.trim(),
     batchId: input.batchId,
+    monthlyFee: fee ?? 0,
+    remarks: trimmedRemarks,
   };
   await updateDoc(doc(studentsCol(uid), id), payload);
   return { id, ...payload, createdAt: new Date().toISOString() };
 }
 
+export async function archiveStudent(id: string, archivedAt: string): Promise<void> {
+  const { uid } = requireFirebase();
+  await updateDoc(doc(studentsCol(uid), id), {
+    archived: true,
+    archivedAt,
+  });
+}
+
+export async function restoreStudent(id: string): Promise<void> {
+  const { uid } = requireFirebase();
+  await updateDoc(doc(studentsCol(uid), id), {
+    archived: false,
+    archivedAt: '',
+  });
+}
+
+export async function updateStudentRemarks(id: string, remarks: string): Promise<string> {
+  const { uid } = requireFirebase();
+  const clean = remarks.trim().slice(0, MAX_REMARKS_LENGTH);
+  await updateDoc(doc(studentsCol(uid), id), { remarks: clean });
+  return clean;
+}
+
 export async function deleteStudent(id: string): Promise<void> {
   const { uid } = requireFirebase();
   await deleteDoc(doc(studentsCol(uid), id));
+}
+
+// --- Monthly Fee CRUD (users/{uid}/fees/{YYYY-MM}) ---
+
+export async function getMonthFees(month: string): Promise<MonthlyFeeDoc> {
+  const { uid } = requireFirebase();
+  const snap = await getDoc(doc(feesCol(uid), month));
+  if (!snap.exists()) {
+    return { month, students: {} };
+  }
+  const data = snap.data() as { students?: Record<string, unknown> } | undefined;
+  const students: Record<string, StudentFeeEntry> = {};
+  if (data && isObject(data.students)) {
+    for (const [sid, raw] of Object.entries(data.students)) {
+      if (UNSAFE_KEYS.has(sid) || !isObject(raw)) continue;
+      const status: FeeStatus = raw.status === 'paid' ? 'paid' : 'unpaid';
+      const amount = sanitizeMonthlyFee(raw.amount) ?? 0;
+      const paidOn =
+        typeof raw.paidOn === 'string' && ISO_DATE_RE.test(raw.paidOn) ? raw.paidOn : undefined;
+      students[sid] = paidOn ? { status, amount, paidOn } : { status, amount };
+    }
+  }
+  return { month, students };
+}
+
+export async function setStudentFeeEntry(
+  month: string,
+  studentId: string,
+  entry: StudentFeeEntry,
+): Promise<void> {
+  if (UNSAFE_KEYS.has(studentId)) return;
+  const { uid } = requireFirebase();
+  const cleanAmount = sanitizeMonthlyFee(entry.amount) ?? 0;
+  const payload: StudentFeeEntry =
+    entry.status === 'paid' && entry.paidOn && ISO_DATE_RE.test(entry.paidOn)
+      ? { status: 'paid', amount: cleanAmount, paidOn: entry.paidOn }
+      : { status: entry.status, amount: cleanAmount };
+  await setDoc(doc(feesCol(uid), month), { students: { [studentId]: payload } }, { merge: true });
+}
+
+// --- Holiday CRUD ---
+
+export async function getHolidays(): Promise<Holiday[]> {
+  const { uid } = requireFirebase();
+  const snap = await getDocs(holidaysCol(uid));
+  return snap.docs.map((d) => ({ ...(d.data() as Omit<Holiday, 'id'>), id: d.id }));
+}
+
+export async function saveHoliday(input: {
+  date: string;
+  scope: string;
+  reason: string;
+}): Promise<Holiday> {
+  const { uid } = requireFirebase();
+  const id = getHolidayDocId(input.date, input.scope);
+  const holiday: Holiday = {
+    id,
+    date: input.date,
+    scope: input.scope,
+    reason: input.reason.trim(),
+    createdAt: new Date().toISOString(),
+  };
+  await setDoc(doc(holidaysCol(uid), id), holiday);
+  return holiday;
+}
+
+export async function deleteHoliday(id: string): Promise<void> {
+  const { uid } = requireFirebase();
+  await deleteDoc(doc(holidaysCol(uid), id));
 }
 
 // --- Attendance Record CRUD ---
@@ -338,10 +508,11 @@ export async function deleteAttendanceRecord(id: string): Promise<void> {
 // --- Backup & Migration ---
 
 export async function exportAll(): Promise<string> {
-  const [batches, students, records] = await Promise.all([
+  const [batches, students, records, holidays] = await Promise.all([
     getBatches(),
     getStudents(),
     getAttendanceRecords(),
+    getHolidays(),
   ]);
   const snapshot: DbSnapshot = {
     version: SCHEMA_VERSION,
@@ -349,6 +520,7 @@ export async function exportAll(): Promise<string> {
     batches,
     students,
     records,
+    holidays,
   };
   return JSON.stringify(snapshot, null, 2);
 }
@@ -376,6 +548,10 @@ export async function importAll(rawJson: string): Promise<DbSnapshot> {
         records: toFirestoreAttendanceMap(r.entries),
         updatedAt: r.updatedAt,
       },
+    })),
+    ...(validated.holidays ?? []).map((h) => () => ({
+      ref: doc(holidaysCol(uid), getHolidayDocId(h.date, h.scope)),
+      data: h as unknown as Record<string, unknown>,
     })),
   ];
 
@@ -420,4 +596,12 @@ export function getCombineExport(): boolean {
 
 export function setCombineExport(combine: boolean): void {
   window.localStorage.setItem(COMBINE_EXPORT_KEY, String(combine));
+}
+
+export function getReduceEffects(): boolean {
+  return window.localStorage.getItem(REDUCE_EFFECTS_KEY) === 'true';
+}
+
+export function setReduceEffects(enabled: boolean): void {
+  window.localStorage.setItem(REDUCE_EFFECTS_KEY, String(enabled));
 }

@@ -133,7 +133,7 @@ export function BatchesPage({
   return (
     <div className="space-y-4">
       {/* Sub-navigation between Students and Batches */}
-      <div className="grid grid-cols-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-1">
+      <div className="glass grid grid-cols-2 rounded-2xl p-1">
         <button
           type="button"
           onClick={onSwitchToStudents}
@@ -184,7 +184,7 @@ export function BatchesPage({
         <form
           onSubmit={handleSubmit}
           noValidate
-          className="space-y-3.5 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4"
+          className="glass space-y-3.5 rounded-2xl p-4"
         >
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-semibold text-[var(--text-primary)]">
@@ -321,7 +321,7 @@ export function BatchesPage({
       )}
 
       {batches.length === 0 ? (
-        <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 text-center text-sm text-[var(--text-secondary)]">
+        <div className="glass rounded-2xl p-6 text-center text-sm text-[var(--text-secondary)]">
           No batches yet. Tap &ldquo;Add batch&rdquo; to create your first tuition batch.
         </div>
       ) : (
@@ -331,7 +331,7 @@ export function BatchesPage({
             return (
               <div
                 key={batch.id}
-                className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4"
+                className="surface-row flex items-center justify-between gap-3 rounded-2xl border p-4"
               >
                 <div className="min-w-0">
                   <p className="truncate text-sm font-semibold text-[var(--text-primary)]">

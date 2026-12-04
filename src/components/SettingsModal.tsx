@@ -11,6 +11,8 @@ const MAX_BACKUP_BYTES = 10 * 1024 * 1024; // 10 MB safety limit
 interface SettingsModalProps {
   isOpen: boolean;
   userEmail: string | null;
+  reduceEffects: boolean;
+  onToggleReduceEffects: (enabled: boolean) => void;
   onClose: () => void;
   onOpenExport: () => void;
   onDataRestored: () => Promise<void>;
@@ -20,6 +22,8 @@ interface SettingsModalProps {
 export function SettingsModal({
   isOpen,
   userEmail,
+  reduceEffects,
+  onToggleReduceEffects,
   onClose,
   onOpenExport,
   onDataRestored,
@@ -113,7 +117,7 @@ export function SettingsModal({
       aria-labelledby="settings-modal-title"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-3 pb-[max(72px,env(safe-area-inset-bottom))] sm:p-4"
     >
-      <div className="max-h-[82dvh] w-full max-w-md overflow-y-auto rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 shadow-xl">
+      <div className="glass-strong max-h-[82dvh] w-full max-w-md overflow-y-auto rounded-2xl p-5">
         <div className="mb-4 flex items-center justify-between">
           <div>
             <h2 id="settings-modal-title" className="text-base font-semibold text-[var(--text-primary)]">
@@ -233,6 +237,28 @@ export function SettingsModal({
               {status.text}
             </p>
           )}
+
+          <div className="space-y-2 border-t border-[var(--border-hairline)] pt-4">
+            <p className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+              Display
+            </p>
+            <label className="flex min-h-[48px] cursor-pointer items-center justify-between gap-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/70 px-3.5 py-2">
+              <div>
+                <span className="block text-sm font-medium text-[var(--text-primary)]">
+                  Reduce effects
+                </span>
+                <span className="block text-[11px] text-[var(--text-secondary)]">
+                  Use solid surfaces instead of blur
+                </span>
+              </div>
+              <input
+                type="checkbox"
+                checked={reduceEffects}
+                onChange={(e) => onToggleReduceEffects(e.target.checked)}
+                className="h-5 w-5 accent-blue-700"
+              />
+            </label>
+          </div>
 
           {(canInstall || isIosSafari) && (
             <div className="space-y-2 border-t border-[var(--border-hairline)] pt-4">

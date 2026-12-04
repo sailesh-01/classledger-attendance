@@ -190,6 +190,9 @@ export async function buildRegisterExcelBlob(
 
           if (isGrey && !isHeader) {
             cell.fill = GREY_FILL;
+            if (!isTotalRow && cell.value === 'H') {
+              cell.font = { bold: true, size: 9, color: { argb: 'FF374151' } };
+            }
           } else if (!isHeader && !isTotalRow) {
             if (cell.value === 'P') {
               cell.fill = PRESENT_FILL;

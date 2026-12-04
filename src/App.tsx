@@ -1,11 +1,11 @@
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
 import { AlertCircle, RefreshCw, WifiOff, X } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
-import { BottomNav, type AppRoute } from './components/BottomNav';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { BottomNav, DesktopSidebar, type AppRoute } from './components/BottomNav';
 import { ExportModal } from './components/ExportModal';
 import { Header } from './components/Header';
 import { SettingsModal } from './components/SettingsModal';
-import { StudyBackground } from './components/StudyBackground';
+import { AmbientBackground } from './components/AmbientBackground';
 import { auth } from './firebase';
 import { useAttendanceMarking } from './hooks/useAttendanceMarking';
 import { usePwaStatus } from './hooks/usePwaStatus';
@@ -17,23 +17,58 @@ import { LoginPage } from './pages/LoginPage';
 import { RecordsPage } from './pages/RecordsPage';
 import { StudentsPage } from './pages/StudentsPage';
 import {
+  archiveStudent,
   createBatch,
   createStudent,
+  deleteAttendanceRecord,
   deleteBatch,
+  deleteHoliday,
   deleteStudent,
   getBatches,
+  getHolidays,
+  getMonthFees,
+  getReduceEffects,
   getStudents,
   getTheme,
   getThreshold,
+  restoreStudent,
+  saveAttendanceRecord,
+  saveHoliday,
+  setReduceEffects as persistReduceEffects,
+  setStudentFeeEntry,
   setTheme as persistTheme,
   setThreshold as persistThreshold,
   updateBatch,
   updateStudent,
+  updateStudentRemarks,
 } from './storage/db';
-import type { Batch, Student, ThemeMode, Weekday } from './types/attendance';
+import type {
+  Batch,
+  Holiday,
+  MonthlyFeeDoc,
+  Student,
+  StudentFeeEntry,
+  ThemeMode,
+  Weekday,
+} from './types/attendance';
+import { getCurrentMonthValue } from './utils/dateUtils';
+
+const FeesPage = lazy(() =>
+  import('./pages/FeesPage').then((m) => ({ default: m.FeesPage })),
+);
+const GlobalSearchModal = lazy(() =>
+  import('./components/GlobalSearchModal').then((m) => ({ default: m.GlobalSearchModal })),
+);
 
 const THEME_CYCLE: ThemeMode[] = ['system', 'light', 'dark'];
-const VALID_ROUTES = new Set<AppRoute>(['dashboard', 'students', 'batches', 'attendance', 'records']);
+const VALID_ROUTES = new Set<AppRoute>([
+  'dashboard',
+  'students',
+  'batches',
+  'attendance',
+  'records',
+  'fees',
+]);
 
 function readRouteFromHash(): AppRoute {
   const hash = window.location.hash.replace(/^#\/?/, '').toLowerCase() as AppRoute;
@@ -47,32 +82,60 @@ export function App() {
   const [route, setRoute] = useState<AppRoute>(() => readRouteFromHash());
   const [batches, setBatches] = useState<Batch[]>([]);
   const [students, setStudents] = useState<Student[]>([]);
+  const [holidays, setHolidays] = useState<Holiday[]>([]);
+  const [feeDocsByMonth, setFeeDocsByMonth] = useState<Record<string, MonthlyFeeDoc>>({});
+  const [undoAction, setUndoAction] = useState<{
+    label: string;
+    undo: () => Promise<void>;
+  } | null>(null);
+  const [undoNotice, setUndoNotice] = useState<string | null>(null);
+  const [undoing, setUndoing] = useState(false);
   const [dataLoading, setDataLoading] = useState(false);
   const [networkError, setNetworkError] = useState<string | null>(null);
 
   const [theme, setTheme] = useState<ThemeMode>(() => getTheme());
+  const [reduceEffects, setReduceEffectsState] = useState<boolean>(() => getReduceEffects());
   const [threshold, setThresholdState] = useState<number>(() => getThreshold());
   const [pendingRoute, setPendingRoute] = useState<AppRoute | null>(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isExportOpen, setIsExportOpen] = useState(false);
+  const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [editStudentId, setEditStudentId] = useState<string | null>(null);
 
-  useTheme(theme);
+  useTheme(theme, reduceEffects);
 
   const { isOnline, needRefresh, refreshApp, dismissRefresh } = usePwaStatus();
-  const attendance = useAttendanceMarking(batches, students);
+  const attendance = useAttendanceMarking(batches, students, holidays);
   const { reloadRecords } = attendance;
+
+  useEffect(() => {
+    if (!undoAction) return;
+    const timer = window.setTimeout(() => setUndoAction(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [undoAction]);
+
+  useEffect(() => {
+    if (!undoNotice) return;
+    const timer = window.setTimeout(() => setUndoNotice(null), 2500);
+    return () => window.clearTimeout(timer);
+  }, [undoNotice]);
 
   const loadAllData = useCallback(async () => {
     setDataLoading(true);
     setNetworkError(null);
+    const currentMonth = getCurrentMonthValue();
     try {
-      const [nextBatches, nextStudents] = await Promise.all([
+      const [nextBatches, nextStudents, nextHolidays, nextCurrentFees] = await Promise.all([
         getBatches(),
         getStudents(),
+        getHolidays(),
+        getMonthFees(currentMonth),
         reloadRecords(),
       ]);
       setBatches(nextBatches);
       setStudents(nextStudents);
+      setHolidays(nextHolidays);
+      setFeeDocsByMonth((prev) => ({ ...prev, [currentMonth]: nextCurrentFees }));
     } catch (err) {
       setNetworkError(
         err instanceof Error ? err.message : 'Failed to load data from Firestore.',
@@ -131,6 +194,11 @@ export function App() {
     setStudents(nextStudents);
   };
 
+  const refreshHolidays = async () => {
+    const nextHolidays = await getHolidays();
+    setHolidays(nextHolidays);
+  };
+
   const runMutation = async (fn: () => Promise<void>) => {
     setNetworkError(null);
     try {
@@ -168,6 +236,8 @@ export function App() {
     phone: string;
     parentPhone: string;
     batchId: string;
+    monthlyFee?: number;
+    remarks?: string;
   }) =>
     runMutation(async () => {
       await createStudent(input);
@@ -176,10 +246,60 @@ export function App() {
 
   const handleUpdateStudent = (
     id: string,
-    input: { name: string; phone: string; parentPhone: string; batchId: string },
+    input: {
+      name: string;
+      phone: string;
+      parentPhone: string;
+      batchId: string;
+      monthlyFee?: number;
+      remarks?: string;
+    },
   ) =>
     runMutation(async () => {
       await updateStudent(id, input);
+      await refreshBatchesAndStudents();
+    });
+
+  const handleLoadMonthFees = useCallback(async (month: string) => {
+    const doc = await getMonthFees(month);
+    setFeeDocsByMonth((prev) => ({ ...prev, [month]: doc }));
+  }, []);
+
+  const handleSaveFeeEntry = useCallback(
+    (month: string, studentId: string, entry: StudentFeeEntry) =>
+      runMutation(async () => {
+        await setStudentFeeEntry(month, studentId, entry);
+        setFeeDocsByMonth((prev) => {
+          const existing = prev[month] ?? { month, students: {} };
+          return {
+            ...prev,
+            [month]: {
+              month,
+              students: { ...existing.students, [studentId]: entry },
+            },
+          };
+        });
+      }),
+    [],
+  );
+
+  const handleArchiveStudent = (id: string, archivedAt: string) =>
+    runMutation(async () => {
+      const target = students.find((s) => s.id === id);
+      await archiveStudent(id, archivedAt);
+      await refreshBatchesAndStudents();
+      setUndoAction({
+        label: target ? `Archived ${target.name}` : 'Student archived',
+        undo: async () => {
+          await restoreStudent(id);
+          await refreshBatchesAndStudents();
+        },
+      });
+    });
+
+  const handleRestoreStudent = (id: string) =>
+    runMutation(async () => {
+      await restoreStudent(id);
       await refreshBatchesAndStudents();
     });
 
@@ -189,6 +309,76 @@ export function App() {
       await refreshBatchesAndStudents();
     });
 
+  const handleSaveAttendance = async () => {
+    const result = await attendance.save();
+    if (!result) return;
+    const { previousRecords } = result;
+    setUndoAction({
+      label: 'Attendance saved',
+      undo: async () => {
+        for (const item of previousRecords) {
+          if (item.previous) {
+            await saveAttendanceRecord(item.date, item.batchId, item.previous.entries);
+          } else {
+            await deleteAttendanceRecord(`${item.date}_${item.batchId}`);
+          }
+        }
+        await reloadRecords();
+      },
+    });
+  };
+
+  const handleMarkHoliday = (input: { date: string; scope: string; reason: string }) =>
+    runMutation(async () => {
+      const previousHoliday = holidays.find(
+        (h) => h.date === input.date && h.scope === input.scope,
+      );
+      const saved = await saveHoliday(input);
+      await refreshHolidays();
+      setUndoAction({
+        label: 'Marked as no class',
+        undo: async () => {
+          if (previousHoliday) {
+            await saveHoliday({
+              date: previousHoliday.date,
+              scope: previousHoliday.scope,
+              reason: previousHoliday.reason,
+            });
+          } else {
+            await deleteHoliday(saved.id);
+          }
+          await refreshHolidays();
+        },
+      });
+    });
+
+  const handleRemoveHoliday = (holidayId: string) =>
+    runMutation(async () => {
+      await deleteHoliday(holidayId);
+      await refreshHolidays();
+    });
+
+  const handleSaveRemark = (studentId: string, remarks: string) =>
+    runMutation(async () => {
+      await updateStudentRemarks(studentId, remarks);
+      await refreshBatchesAndStudents();
+    });
+
+  const handleExecuteUndo = async () => {
+    if (!undoAction || undoing) return;
+    setUndoing(true);
+    try {
+      await undoAction.undo();
+      setUndoAction(null);
+      setUndoNotice('Action undone');
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Undo failed.';
+      setNetworkError(message);
+    } finally {
+      setUndoing(false);
+    }
+  };
+
   const handleTakeAttendanceFromDashboard = (batchId: string) => {
     attendance.changeBatch(batchId);
     commitNavigation('attendance');
@@ -197,6 +387,11 @@ export function App() {
   const handleThresholdChange = (next: number) => {
     setThresholdState(next);
     persistThreshold(next);
+  };
+
+  const handleToggleReduceEffects = (enabled: boolean) => {
+    setReduceEffectsState(enabled);
+    persistReduceEffects(enabled);
   };
 
   const handleSignOut = async () => {
@@ -218,14 +413,17 @@ export function App() {
 
   return (
     <div className="relative min-h-dvh bg-[var(--bg-canvas)] text-[var(--text-primary)]">
-      <StudyBackground />
+      <AmbientBackground />
       <Header
         theme={theme}
         onCycleTheme={cycleTheme}
         onOpenSettings={() => setIsSettingsOpen(true)}
+        onOpenSearch={() => setIsSearchOpen(true)}
       />
 
-      <main className="relative mx-auto max-w-2xl px-4 pb-24 pt-5">
+      <div className="relative mx-auto max-w-2xl px-4 pb-24 pt-5 lg:flex lg:max-w-[1160px] lg:items-start lg:gap-7 lg:px-6 lg:pb-10 lg:pt-6">
+        <DesktopSidebar activeRoute={route} onNavigate={navigate} />
+        <main className="min-w-0 flex-1">
         {!isOnline && (
           <div
             role="status"
@@ -277,45 +475,55 @@ export function App() {
                 batches={batches}
                 students={students}
                 records={attendance.records}
+                holidays={holidays}
+                currentMonthFees={feeDocsByMonth[getCurrentMonthValue()]}
                 threshold={threshold}
                 onTakeAttendance={handleTakeAttendanceFromDashboard}
                 onGoToBatches={() => navigate('batches')}
                 onGoToRecords={() => navigate('records')}
                 onGoToAttendance={() => navigate('attendance')}
                 onGoToStudents={() => navigate('students')}
+                onOpenFees={() => navigate('fees')}
                 onOpenExport={() => setIsExportOpen(true)}
               />
             )}
 
             {route === 'attendance' && (
-              <AttendancePage
-                batches={batches}
-                selectedDate={attendance.selectedDate}
-                onChangeDate={attendance.changeDate}
-                effectiveBatchId={attendance.effectiveBatchId}
-                onChangeBatch={attendance.changeBatch}
-                showAllBatches={attendance.showAllBatches}
-                onToggleShowAllBatches={attendance.setShowAllBatches}
-                scheduledBatches={attendance.scheduledBatches}
-                otherBatches={attendance.otherBatches}
-                availableBatches={attendance.availableBatches}
-                batchStudents={attendance.batchStudents}
-                existingRecord={attendance.existingRecord}
-                isAlreadyMarked={attendance.isAlreadyMarked}
-                draftEntries={attendance.draftEntries}
-                summary={attendance.summary}
-                isDirty={attendance.isDirty}
-                isFutureDate={attendance.isFutureDate}
-                savedNotice={attendance.savedNotice}
-                saving={attendance.saving}
-                saveError={attendance.saveError}
-                onToggleStudent={attendance.toggleStudent}
-                onMarkAllPresent={attendance.markAllPresent}
-                onMarkAllAbsent={attendance.markAllAbsent}
-                onSave={attendance.save}
-                onGoToStudents={() => navigate('students')}
-                onGoToBatches={() => navigate('batches')}
-              />
+              <div className="lg:mx-auto lg:max-w-2xl">
+                <AttendancePage
+                  batches={batches}
+                  selectedDate={attendance.selectedDate}
+                  onChangeDate={attendance.changeDate}
+                  effectiveBatchId={attendance.effectiveBatchId}
+                  onChangeBatch={attendance.changeBatch}
+                  showAllBatches={attendance.showAllBatches}
+                  onToggleShowAllBatches={attendance.setShowAllBatches}
+                  scheduledBatches={attendance.scheduledBatches}
+                  otherBatches={attendance.otherBatches}
+                  availableBatches={attendance.availableBatches}
+                  batchStudents={attendance.batchStudents}
+                  records={attendance.records}
+                  activeHoliday={attendance.activeHoliday}
+                  existingRecord={attendance.existingRecord}
+                  isAlreadyMarked={attendance.isAlreadyMarked}
+                  draftEntries={attendance.draftEntries}
+                  summary={attendance.summary}
+                  isDirty={attendance.isDirty}
+                  isFutureDate={attendance.isFutureDate}
+                  savedNotice={attendance.savedNotice}
+                  saving={attendance.saving}
+                  saveError={attendance.saveError}
+                  onToggleStudent={attendance.toggleStudent}
+                  onMarkAllPresent={attendance.markAllPresent}
+                  onMarkAllAbsent={attendance.markAllAbsent}
+                  onSave={handleSaveAttendance}
+                  onMarkHoliday={handleMarkHoliday}
+                  onRemoveHoliday={handleRemoveHoliday}
+                  onSaveRemark={handleSaveRemark}
+                  onGoToStudents={() => navigate('students')}
+                  onGoToBatches={() => navigate('batches')}
+                />
+              </div>
             )}
 
             {route === 'records' && (
@@ -323,6 +531,7 @@ export function App() {
                 batches={batches}
                 students={students}
                 records={attendance.records}
+                holidays={holidays}
                 threshold={threshold}
                 onChangeThreshold={handleThresholdChange}
                 onGoToAttendance={() => navigate('attendance')}
@@ -332,35 +541,69 @@ export function App() {
             )}
 
             {route === 'batches' && (
-              <BatchesPage
-                batches={batches}
-                students={students}
-                onAddBatch={handleAddBatch}
-                onUpdateBatch={handleUpdateBatch}
-                onDeleteBatch={handleDeleteBatch}
-                onSwitchToStudents={() => navigate('students')}
-              />
+              <div className="lg:mx-auto lg:max-w-2xl">
+                <BatchesPage
+                  batches={batches}
+                  students={students}
+                  onAddBatch={handleAddBatch}
+                  onUpdateBatch={handleUpdateBatch}
+                  onDeleteBatch={handleDeleteBatch}
+                  onSwitchToStudents={() => navigate('students')}
+                />
+              </div>
             )}
 
             {route === 'students' && (
-              <StudentsPage
-                batches={batches}
-                students={students}
-                onAddStudent={handleAddStudent}
-                onUpdateStudent={handleUpdateStudent}
-                onDeleteStudent={handleDeleteStudent}
-                onSwitchToBatches={() => navigate('batches')}
-              />
+              <div className="lg:mx-auto lg:max-w-2xl">
+                <StudentsPage
+                  key={editStudentId ?? 'students'}
+                  batches={batches}
+                  students={students}
+                  onAddStudent={handleAddStudent}
+                  onUpdateStudent={handleUpdateStudent}
+                  onArchiveStudent={handleArchiveStudent}
+                  onRestoreStudent={handleRestoreStudent}
+                  onDeleteStudent={handleDeleteStudent}
+                  onSwitchToBatches={() => navigate('batches')}
+                  onOpenFees={() => navigate('fees')}
+                  initialEditStudentId={editStudentId}
+                  onClearInitialEdit={() => setEditStudentId(null)}
+                />
+              </div>
+            )}
+
+            {route === 'fees' && (
+              <div className="lg:mx-auto lg:max-w-2xl">
+                <Suspense
+                  fallback={
+                    <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 text-center text-sm text-[var(--text-secondary)]">
+                      Loading fees…
+                    </div>
+                  }
+                >
+                  <FeesPage
+                    batches={batches}
+                    students={students}
+                    feeDocsByMonth={feeDocsByMonth}
+                    onLoadMonthFees={handleLoadMonthFees}
+                    onSaveFeeEntry={handleSaveFeeEntry}
+                    onBack={() => navigate('dashboard')}
+                  />
+                </Suspense>
+              </div>
             )}
           </div>
         )}
-      </main>
+        </main>
+      </div>
 
       <BottomNav activeRoute={route} onNavigate={navigate} />
 
       <SettingsModal
         isOpen={isSettingsOpen}
         userEmail={user.email}
+        reduceEffects={reduceEffects}
+        onToggleReduceEffects={handleToggleReduceEffects}
         onClose={() => setIsSettingsOpen(false)}
         onOpenExport={() => setIsExportOpen(true)}
         onDataRestored={loadAllData}
@@ -373,12 +616,64 @@ export function App() {
         batches={batches}
         students={students}
         records={attendance.records}
+        holidays={holidays}
       />
+
+      {isSearchOpen && (
+        <Suspense fallback={null}>
+          <GlobalSearchModal
+            isOpen={isSearchOpen}
+            onClose={() => setIsSearchOpen(false)}
+            batches={batches}
+            students={students}
+            records={attendance.records}
+            holidays={holidays}
+            currentMonthFees={feeDocsByMonth[getCurrentMonthValue()]}
+            onEditStudent={(sid) => {
+              setEditStudentId(sid);
+              commitNavigation('students');
+            }}
+            onSaveRemark={handleSaveRemark}
+            onMarkFeePaid={handleSaveFeeEntry}
+          />
+        </Suspense>
+      )}
+
+      {(undoAction || undoNotice) && (
+        <div
+          role="status"
+          className="glass-strong fixed inset-x-4 bottom-[calc(70px+env(safe-area-inset-bottom))] z-40 mx-auto flex max-w-md items-center justify-between gap-2 rounded-2xl px-3.5 py-2.5 lg:left-auto lg:right-6 lg:bottom-6 lg:w-full lg:max-w-sm"
+        >
+          <span className="text-xs font-semibold text-[var(--text-primary)]">
+            {undoAction ? undoAction.label : undoNotice}
+          </span>
+          {undoAction && (
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={undoing}
+                onClick={() => void handleExecuteUndo()}
+                className="h-8 rounded-lg bg-blue-700 px-3 text-xs font-semibold text-white disabled:opacity-50 dark:bg-blue-600"
+              >
+                {undoing ? 'Undoing…' : 'Undo'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setUndoAction(null)}
+                aria-label="Dismiss undo"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--text-secondary)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       {needRefresh && (
         <div
           role="status"
-          className="fixed inset-x-4 bottom-[calc(70px+env(safe-area-inset-bottom))] z-40 mx-auto flex max-w-md items-center justify-between gap-2 rounded-xl border border-blue-600/40 bg-[var(--bg-surface)] px-3.5 py-2.5 shadow-lg"
+          className="glass-strong fixed inset-x-4 bottom-[calc(70px+env(safe-area-inset-bottom))] z-40 mx-auto flex max-w-md items-center justify-between gap-2 rounded-2xl px-3.5 py-2.5 lg:left-auto lg:right-6 lg:bottom-6 lg:w-full lg:max-w-sm"
         >
           <span className="text-xs font-semibold text-[var(--text-primary)]">
             New version available – Refresh
@@ -410,7 +705,7 @@ export function App() {
           aria-labelledby="unsaved-dialog-title"
           className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-4 sm:items-center"
         >
-          <div className="w-full max-w-sm rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 shadow-xl">
+          <div className="glass-strong w-full max-w-sm rounded-2xl p-5">
             <h3 id="unsaved-dialog-title" className="text-base font-semibold text-[var(--text-primary)]">
               Unsaved attendance changes
             </h3>

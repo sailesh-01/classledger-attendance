@@ -1,7 +1,7 @@
 import { Download, FileSpreadsheet, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { getCombineExport, setCombineExport } from '../storage/db';
-import type { AttendanceRecord, Batch, Student } from '../types/attendance';
+import type { AttendanceRecord, Batch, Holiday, Student } from '../types/attendance';
 import { getCurrentMonthValue, getMonthDateRange } from '../utils/dateUtils';
 import {
   buildCombinedRegisterPages,
@@ -19,6 +19,7 @@ interface ExportModalProps {
   batches: Batch[];
   students: Student[];
   records: AttendanceRecord[];
+  holidays?: Holiday[];
 }
 
 export function ExportModal({
@@ -27,6 +28,7 @@ export function ExportModal({
   batches,
   students,
   records,
+  holidays = [],
 }: ExportModalProps) {
   const [batchId, setBatchId] = useState<string>('all');
   const [combineAll, setCombineAll] = useState<boolean>(() => getCombineExport());
@@ -56,11 +58,12 @@ export function ExportModal({
       batches: selectedBatches,
       students,
       records,
+      holidays,
       startDate,
       endDate,
     };
     return isCombinedMode ? buildCombinedRegisterPages(opts) : buildRegisterPages(opts);
-  }, [selectedBatches, students, records, startDate, endDate, isCombinedMode]);
+  }, [selectedBatches, students, records, holidays, startDate, endDate, isCombinedMode]);
 
   const batchLabel =
     batchId === 'all' ? 'All_Batches' : (selectedBatches[0]?.name ?? 'Batch');
@@ -115,7 +118,7 @@ export function ExportModal({
       aria-labelledby="export-modal-title"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-3 pb-[max(72px,env(safe-area-inset-bottom))] sm:p-4"
     >
-      <div className="flex max-h-[82dvh] w-full max-w-lg flex-col rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-xl">
+      <div className="glass-strong flex max-h-[82dvh] w-full max-w-lg flex-col rounded-2xl">
         {/* Pinned Header */}
         <div className="flex shrink-0 items-center justify-between border-b border-[var(--border-hairline)] px-4 py-3">
           <div className="flex items-center gap-2">
@@ -353,7 +356,7 @@ export function ExportModal({
         </div>
 
         {/* Pinned Download Footer */}
-        <div className="shrink-0 space-y-2 border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-3 pb-[calc(14px+env(safe-area-inset-bottom))]">
+        <div className="shrink-0 space-y-2 border-t border-[var(--border-hairline)] px-4 py-3 pb-[calc(14px+env(safe-area-inset-bottom))]">
           {statusMessage && (
             <p
               className={`rounded-xl px-3 py-2 text-xs font-semibold ${

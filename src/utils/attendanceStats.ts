@@ -1,4 +1,5 @@
-import type { AttendanceRecord, Student } from '../types/attendance';
+import type { AttendanceRecord, Holiday, Student } from '../types/attendance';
+import { getHolidayForBatchDate, isStudentActiveOnDate } from './studentFilters';
 
 export interface DateRange {
   startDate?: string;
@@ -27,7 +28,7 @@ export interface LowAttendanceItem {
   stats: StudentStats;
 }
 
-export type MatrixCell = 'P' | 'A' | '-';
+export type MatrixCell = 'P' | 'A' | 'H' | '-';
 
 export interface MonthMatrix {
   days: number[];
@@ -43,29 +44,36 @@ function roundToOneDecimal(value: number): number {
   return Math.round(value * 10) / 10;
 }
 
-function filterByDateRange(records: AttendanceRecord[], dateRange?: DateRange): AttendanceRecord[] {
-  if (!dateRange?.startDate && !dateRange?.endDate) return records;
+function filterByDateRange(
+  records: AttendanceRecord[],
+  dateRange?: DateRange,
+  holidays: Holiday[] = [],
+): AttendanceRecord[] {
   return records.filter((r) => {
-    if (dateRange.startDate && r.date < dateRange.startDate) return false;
-    if (dateRange.endDate && r.date > dateRange.endDate) return false;
+    if (dateRange?.startDate && r.date < dateRange.startDate) return false;
+    if (dateRange?.endDate && r.date > dateRange.endDate) return false;
+    if (holidays.length > 0 && getHolidayForBatchDate(holidays, r.date, r.batchId)) return false;
     return true;
   });
 }
 
 /**
  * Computes present, absent, total marked days, and percentage (1 decimal) for one student.
- * Unmarked days (missing entries) are never counted as absent.
+ * Unmarked days and holiday days are never counted as absent.
  */
 export function getStudentStats(
   studentId: string,
   records: AttendanceRecord[],
   dateRange?: DateRange,
+  holidays: Holiday[] = [],
+  student?: Student,
 ): StudentStats {
-  const scoped = filterByDateRange(records, dateRange);
+  const scoped = filterByDateRange(records, dateRange, holidays);
   let presentCount = 0;
   let absentCount = 0;
 
   for (const rec of scoped) {
+    if (student && !isStudentActiveOnDate(student, rec.date)) continue;
     const status = rec.entries[studentId];
     if (status === 'present') presentCount += 1;
     else if (status === 'absent') absentCount += 1;
@@ -91,8 +99,11 @@ export function getBatchStats(
   batchId: string,
   records: AttendanceRecord[],
   dateRange?: DateRange,
+  holidays: Holiday[] = [],
 ): BatchStats {
-  const scoped = filterByDateRange(records, dateRange).filter((r) => r.batchId === batchId);
+  const scoped = filterByDateRange(records, dateRange, holidays).filter(
+    (r) => r.batchId === batchId,
+  );
   let presentCount = 0;
   let absentCount = 0;
 
@@ -117,18 +128,20 @@ export function getBatchStats(
 }
 
 /**
- * Returns students strictly below the threshold (percentage < threshold), sorted lowest first.
+ * Returns active (non-archived) students strictly below the threshold, sorted lowest first.
  */
 export function getLowAttendanceStudents(
   students: Student[],
   records: AttendanceRecord[],
   threshold: number = 75,
   dateRange?: DateRange,
+  holidays: Holiday[] = [],
 ): LowAttendanceItem[] {
   const result: LowAttendanceItem[] = [];
 
   for (const student of students) {
-    const stats = getStudentStats(student.id, records, dateRange);
+    if (student.archived) continue;
+    const stats = getStudentStats(student.id, records, dateRange, holidays, student);
     if (stats.percentage !== null && stats.percentage < threshold) {
       result.push({ student, stats });
     }
@@ -142,13 +155,15 @@ export function getLowAttendanceStudents(
 }
 
 /**
- * Builds a day-by-day P / A / - matrix for a 1-based month (1 = Jan .. 12 = Dec).
+ * Builds a day-by-day P / A / H / - matrix for a 1-based month (1 = Jan .. 12 = Dec).
  */
 export function getMonthMatrix(
   studentIds: string[],
   records: AttendanceRecord[],
   year: number,
   month: number,
+  holidays: Holiday[] = [],
+  studentBatchMap?: Map<string, string>,
 ): MonthMatrix {
   const daysInMonth = new Date(year, month, 0).getDate();
   const days = Array.from({ length: daysInMonth }, (_, idx) => idx + 1);
@@ -166,7 +181,13 @@ export function getMonthMatrix(
   const rows: Record<string, Record<number, MatrixCell>> = {};
   for (const sid of studentIds) {
     const row: Record<number, MatrixCell> = {};
+    const batchId = studentBatchMap?.get(sid) ?? '';
     for (const day of days) {
+      const isoDate = `${monthPrefix}${String(day).padStart(2, '0')}`;
+      if (holidays.length > 0 && batchId && getHolidayForBatchDate(holidays, isoDate, batchId)) {
+        row[day] = 'H';
+        continue;
+      }
       let cell: MatrixCell = '-';
       const dayRecs = byDay.get(day);
       if (dayRecs) {
@@ -191,8 +212,9 @@ export function getStudentAbsentDates(
   studentId: string,
   records: AttendanceRecord[],
   dateRange?: DateRange,
+  holidays: Holiday[] = [],
 ): string[] {
-  return filterByDateRange(records, dateRange)
+  return filterByDateRange(records, dateRange, holidays)
     .filter((r) => r.entries[studentId] === 'absent')
     .map((r) => r.date)
     .sort((a, b) => a.localeCompare(b));
@@ -205,8 +227,9 @@ export function getOverallStats(
   records: AttendanceRecord[],
   studentIds: string[],
   dateRange?: DateRange,
+  holidays: Holiday[] = [],
 ): OverallStats {
-  const scoped = filterByDateRange(records, dateRange);
+  const scoped = filterByDateRange(records, dateRange, holidays);
   const allowed = new Set(studentIds);
   let present = 0;
   let absent = 0;

@@ -1,7 +1,7 @@
 import { signInWithEmailAndPassword } from 'firebase/auth';
 import { Lock, LogIn } from 'lucide-react';
 import { useState } from 'react';
-import { StudyBackground } from '../components/StudyBackground';
+import { AmbientBackground } from '../components/AmbientBackground';
 import { auth, isFirebaseConfigured } from '../firebase';
 
 export function LoginPage() {
@@ -45,8 +45,8 @@ export function LoginPage() {
 
   return (
     <div className="relative flex min-h-dvh items-center justify-center bg-[var(--bg-canvas)] px-4">
-      <StudyBackground />
-      <div className="relative z-10 w-full max-w-sm rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6">
+      <AmbientBackground />
+      <div className="glass-strong relative z-10 w-full max-w-sm rounded-3xl p-6">
         <div className="mb-5 flex items-center gap-2.5">
           <div className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-blue-600/10 text-blue-700 dark:bg-blue-400/15 dark:text-blue-400">
             <Lock className="h-5 w-5" />

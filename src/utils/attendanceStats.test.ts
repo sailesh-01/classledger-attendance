@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { AttendanceRecord, Student } from '../types/attendance';
+import type { AttendanceRecord, Holiday, Student } from '../types/attendance';
 import {
   getBatchStats,
   getLowAttendanceStudents,
@@ -170,5 +170,25 @@ describe('attendanceStats (TDD)', () => {
       '2026-12-03',
       '2026-12-05',
     ]);
+  });
+
+  it('excludes holiday dates from student percentages and marks H in month matrix', () => {
+    const holidays: Holiday[] = [
+      { id: '2026-12-04_b1', date: '2026-12-04', scope: 'b1', reason: 'Holiday', createdAt: '' },
+    ];
+    // s1: Dec 1 P, Dec 2 P, Dec 3 P, Dec 4 (holiday, ignored!), Dec 5 P => 4/4 = 100%
+    const stats = getStudentStats('s1', records, undefined, holidays);
+    expect(stats.percentage).toBe(100);
+    expect(stats.totalMarkedDays).toBe(4);
+
+    const matrix = getMonthMatrix(
+      ['s1'],
+      records,
+      2026,
+      12,
+      holidays,
+      new Map([['s1', 'b1']]),
+    );
+    expect(matrix.rows.s1[4]).toBe('H');
   });
 });

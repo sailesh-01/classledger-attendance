@@ -1,4 +1,5 @@
-import type { AttendanceRecord, Batch, Student } from '../types/attendance';
+import type { AttendanceRecord, Batch, Holiday, Student } from '../types/attendance';
+import { getHolidayForBatchDate } from './studentFilters';
 
 const LAST_BACKUP_KEY = 'classledger_last_backup_v1';
 
@@ -36,11 +37,12 @@ function roundToOneDecimal(value: number): number {
   return Math.round(value * 10) / 10;
 }
 
-/** Counts present, absent, and not-marked-yet students across all classes for todayIso. */
+/** Counts present, absent, and not-marked-yet active students across all classes for todayIso. */
 export function getTodaySummaryCounts(
   students: Student[],
   records: AttendanceRecord[],
   todayIso: string,
+  holidays: Holiday[] = [],
 ): TodaySummaryCounts {
   const byBatch = new Map<string, AttendanceRecord>();
   for (const r of records) {
@@ -52,6 +54,10 @@ export function getTodaySummaryCounts(
   let notMarked = 0;
 
   for (const student of students) {
+    if (student.archived) continue;
+    if (holidays.length > 0 && getHolidayForBatchDate(holidays, todayIso, student.batchId)) {
+      continue;
+    }
     const rec = byBatch.get(student.batchId);
     const status = rec?.entries[student.id];
     if (status === 'present') present += 1;
@@ -62,12 +68,13 @@ export function getTodaySummaryCounts(
   return { present, absent, notMarked };
 }
 
-/** Groups students marked absent today by their batch, sorted naturally by batch then name. */
+/** Groups active students marked absent today by their batch, sorted naturally by batch then name. */
 export function getAbsentTodayGrouped(
   batches: Batch[],
   students: Student[],
   records: AttendanceRecord[],
   todayIso: string,
+  holidays: Holiday[] = [],
 ): AbsentBatchGroup[] {
   const byBatch = new Map<string, AttendanceRecord>();
   for (const r of records) {
@@ -80,10 +87,11 @@ export function getAbsentTodayGrouped(
 
   const groups: AbsentBatchGroup[] = [];
   for (const batch of sortedBatches) {
+    if (holidays.length > 0 && getHolidayForBatchDate(holidays, todayIso, batch.id)) continue;
     const rec = byBatch.get(batch.id);
     if (!rec) continue;
     const absentStudents = students
-      .filter((s) => s.batchId === batch.id && rec.entries[s.id] === 'absent')
+      .filter((s) => !s.archived && s.batchId === batch.id && rec.entries[s.id] === 'absent')
       .sort((a, b) => a.name.localeCompare(b.name));
     if (absentStudents.length > 0) {
       groups.push({ batch, students: absentStudents });
@@ -93,20 +101,22 @@ export function getAbsentTodayGrouped(
 }
 
 /**
- * Finds students absent 2 or more marked class days in a row within monthPrefix (YYYY-MM).
- * Non-class days without saved records do not break or add to streaks.
+ * Finds active students absent 2+ marked class days in a row within monthPrefix (YYYY-MM).
+ * Non-class days and holiday days do not break or add to streaks.
  */
 export function getConsecutiveAbsences(
   batches: Batch[],
   students: Student[],
   records: AttendanceRecord[],
   monthPrefix: string,
+  holidays: Holiday[] = [],
 ): ConsecutiveAbsenceItem[] {
   const batchMap = new Map(batches.map((b) => [b.id, b.name]));
   const recordsByBatch = new Map<string, AttendanceRecord[]>();
 
   for (const r of records) {
     if (!r.date.startsWith(monthPrefix)) continue;
+    if (holidays.length > 0 && getHolidayForBatchDate(holidays, r.date, r.batchId)) continue;
     const list = recordsByBatch.get(r.batchId) ?? [];
     list.push(r);
     recordsByBatch.set(r.batchId, list);
@@ -118,6 +128,7 @@ export function getConsecutiveAbsences(
 
   const items: ConsecutiveAbsenceItem[] = [];
   for (const student of students) {
+    if (student.archived) continue;
     const batchRecords = recordsByBatch.get(student.batchId);
     if (!batchRecords || batchRecords.length === 0) continue;
 
@@ -150,9 +161,10 @@ export function getMonthAtAGlance(
   records: AttendanceRecord[],
   year: number,
   month: number,
+  holidays: Holiday[] = [],
 ): MonthAtAGlance {
   const monthPrefix = `${year}-${String(month).padStart(2, '0')}-`;
-  const allowedIds = new Set(students.map((s) => s.id));
+  const allowedIds = new Set(students.filter((s) => !s.archived).map((s) => s.id));
   const dailyMap = new Map<string, { present: number; total: number }>();
 
   let totalPresent = 0;
@@ -160,6 +172,7 @@ export function getMonthAtAGlance(
 
   for (const rec of records) {
     if (!rec.date.startsWith(monthPrefix)) continue;
+    if (holidays.length > 0 && getHolidayForBatchDate(holidays, rec.date, rec.batchId)) continue;
     let dayPresent = 0;
     let dayTotal = 0;
     for (const [sid, status] of Object.entries(rec.entries)) {

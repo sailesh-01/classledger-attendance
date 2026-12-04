@@ -5,23 +5,70 @@
 @layer base {
   :root {
     color-scheme: light;
-    --bg-canvas: #faf9f6;
+    --bg-canvas: #eef3fa;
     --bg-surface: #ffffff;
-    --bg-subtle: #f2f0eb;
-    --border-hairline: #dfddd6;
-    --text-primary: #141417;
-    --text-secondary: #4a4a52;
+    --bg-subtle: #e9eff7;
+    --border-hairline: #d4dde8;
+    --text-primary: #111827;
+    --text-secondary: #475569;
+    --accent-primary: #1d4ed8;
     --ease-out-snappy: cubic-bezier(0.22, 1, 0.36, 1);
+
+    /* Liquid Glass tokens (Light) */
+    --glass-blur: 10px;
+    --glass-blur-strong: 12px;
+    --glass-radius: 20px;
+    --glass-bg: rgba(255, 255, 255, 0.72);
+    --glass-bg-strong: rgba(255, 255, 255, 0.88);
+    --glass-fallback: rgba(255, 255, 255, 0.95);
+    --glass-list-row: rgba(255, 255, 255, 0.88);
+    --glass-border: rgba(255, 255, 255, 0.58);
+    --glass-border-outer: rgba(148, 163, 184, 0.28);
+    --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.82);
+    --glass-shadow: 0 8px 24px -8px rgba(15, 23, 42, 0.12);
+    --glass-shadow-strong: 0 16px 36px -10px rgba(15, 23, 42, 0.2);
+
+    /* Layered background tokens (Light) */
+    --bg-grad-from: #f7f9fc;
+    --bg-grad-via: #f0f5fc;
+    --bg-grad-to: #e2ecfa;
+    --bg-shape-blue: rgba(37, 99, 235, 0.30);
+    --bg-shape-secondary: rgba(13, 148, 136, 0.26);
+    --bg-shape-amber: rgba(217, 119, 6, 0.18);
+    --bg-grid-dot: rgba(15, 23, 42, 0.045);
+    --bg-doodle-stroke: rgba(15, 23, 42, 0.05);
   }
 
   .dark {
     color-scheme: dark;
-    --bg-canvas: #0f1115;
-    --bg-surface: #181a20;
-    --bg-subtle: #22252e;
-    --border-hairline: #2e323d;
-    --text-primary: #f4f4f6;
-    --text-secondary: #a4a7b2;
+    --bg-canvas: #0b101b;
+    --bg-surface: #151b28;
+    --bg-subtle: #1e2636;
+    --border-hairline: #2a3447;
+    --text-primary: #f4f6fb;
+    --text-secondary: #a8b3c7;
+    --accent-primary: #3b82f6;
+
+    /* Liquid Glass tokens (Dark) */
+    --glass-bg: rgba(21, 27, 40, 0.68);
+    --glass-bg-strong: rgba(18, 24, 36, 0.86);
+    --glass-fallback: rgba(21, 27, 40, 0.96);
+    --glass-list-row: rgba(23, 29, 42, 0.9);
+    --glass-border: rgba(255, 255, 255, 0.16);
+    --glass-border-outer: rgba(255, 255, 255, 0.14);
+    --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.2);
+    --glass-shadow: 0 10px 28px -8px rgba(0, 0, 0, 0.5);
+    --glass-shadow-strong: 0 18px 40px -10px rgba(0, 0, 0, 0.65);
+
+    /* Layered background tokens (Dark) */
+    --bg-grad-from: #060913;
+    --bg-grad-via: #0b1222;
+    --bg-grad-to: #0e182d;
+    --bg-shape-blue: rgba(59, 130, 246, 0.30);
+    --bg-shape-secondary: rgba(20, 184, 166, 0.24);
+    --bg-shape-amber: rgba(245, 158, 11, 0.16);
+    --bg-grid-dot: rgba(255, 255, 255, 0.04);
+    --bg-doodle-stroke: rgba(255, 255, 255, 0.05);
   }
 
   html {
@@ -61,6 +108,76 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Tier 1 Glass: cards, header, bottom navigation (fallback when backdrop-filter unsupported) */
+.glass {
+  background-color: var(--glass-fallback);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-highlight), var(--glass-shadow);
+}
+
+/* Tier 2 Glass: modals, bottom sheets, dropdown popovers, toasts */
+.glass-strong {
+  background-color: var(--glass-fallback);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-highlight), var(--glass-shadow-strong);
+}
+
+/* High-opacity sticky bar so scrolled rows underneath never show through readably */
+.glass-bar {
+  background-color: var(--glass-fallback);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-highlight), var(--glass-shadow-strong);
+}
+
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .glass {
+    background-color: var(--glass-bg);
+    -webkit-backdrop-filter: blur(var(--glass-blur));
+    backdrop-filter: blur(var(--glass-blur));
+  }
+
+  .glass-strong {
+    background-color: var(--glass-bg-strong);
+    -webkit-backdrop-filter: blur(var(--glass-blur-strong));
+    backdrop-filter: blur(var(--glass-blur-strong));
+  }
+
+  .glass-bar {
+    background-color: rgba(255, 255, 255, 0.90);
+    -webkit-backdrop-filter: blur(var(--glass-blur-strong));
+    backdrop-filter: blur(var(--glass-blur-strong));
+  }
+
+  .dark .glass-bar {
+    background-color: rgba(18, 24, 36, 0.90);
+  }
+}
+
+/* Plain semi-opaque surface without backdrop-filter for smooth scrolling in long lists */
+.surface-row {
+  background-color: var(--glass-list-row);
+  border-color: var(--glass-border-outer);
+}
+
+/* User or OS reduced-effects / reduced-transparency override */
+.reduce-effects .glass,
+.reduce-effects .glass-strong,
+.reduce-effects .glass-bar {
+  background-color: var(--bg-surface);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .glass,
+  .glass-strong,
+  .glass-bar {
+    background-color: var(--bg-surface);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
 /* Match horizontal/vertical scrollbars to app theme */
 .themed-scroll {
   scrollbar-width: thin;
@@ -86,7 +203,7 @@
   background: var(--text-secondary);
 }
 
-/* Subtle tactile press feedback for attendance toggles and primary buttons */
+/* Subtle tactile press feedback (< 200ms) */
 .tap-toggle {
   transition:
     transform 140ms var(--ease-out-snappy),

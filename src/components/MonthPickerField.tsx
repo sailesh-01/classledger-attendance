@@ -74,7 +74,7 @@ export function MonthPickerField({
             aria-label="Select month"
             className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-3 pb-[max(72px,env(safe-area-inset-bottom))] sm:p-4"
           >
-            <div className="w-full max-w-sm rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 shadow-xl">
+            <div className="glass-strong w-full max-w-sm rounded-2xl p-4">
             <div className="mb-3 flex items-center justify-between">
               <div className="flex items-center gap-1">
                 <button

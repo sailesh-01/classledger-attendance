@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { AttendanceRecord, Batch, Student } from '../types/attendance';
+import type { AttendanceRecord, Batch, Holiday, Student } from '../types/attendance';
 import {
   getAbsentTodayGrouped,
   getConsecutiveAbsences,
@@ -91,6 +91,12 @@ describe('dashboardStats', () => {
         streakDays: 2,
       },
     ]);
+
+    // Holiday on Dec 4 should exclude Dec 4 from streak (only Dec 2 absent => streak 1, not >= 2)
+    const holidays: Holiday[] = [
+      { id: '2026-12-04_all', date: '2026-12-04', scope: 'all', reason: 'Holiday', createdAt: '' },
+    ];
+    expect(getConsecutiveAbsences(batches, students, records, '2026-12', holidays)).toEqual([]);
   });
 
   it('computes monthly percentage and daily bars, handling no data safely', () => {

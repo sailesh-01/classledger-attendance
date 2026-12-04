@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { DatePickerField } from '../components/DatePickerField';
 import { ModalPortal } from '../components/ModalPortal';
 import { MonthPickerField } from '../components/MonthPickerField';
-import type { AttendanceRecord, Batch, Student } from '../types/attendance';
+import type { AttendanceRecord, Batch, Holiday, Student } from '../types/attendance';
 import {
   type DateRange,
   getBatchStats,
@@ -14,11 +14,13 @@ import {
   getStudentStats,
 } from '../utils/attendanceStats';
 import { getCurrentMonthValue, getMonthDateRange } from '../utils/dateUtils';
+import { isStudentActiveInRange } from '../utils/studentFilters';
 
 interface RecordsPageProps {
   batches: Batch[];
   students: Student[];
   records: AttendanceRecord[];
+  holidays?: Holiday[];
   threshold: number;
   onChangeThreshold: (threshold: number) => void;
   onGoToAttendance: () => void;
@@ -30,6 +32,7 @@ export function RecordsPage({
   batches,
   students,
   records,
+  holidays = [],
   threshold,
   onChangeThreshold,
   onGoToAttendance,
@@ -66,30 +69,39 @@ export function RecordsPage({
     return students
       .filter((s) => (batchFilter === 'all' ? true : s.batchId === batchFilter))
       .filter((s) => (studentFilter === 'all' ? true : s.id === studentFilter))
+      .filter((s) => isStudentActiveInRange(s, activeRange.startDate, activeRange.endDate))
       .sort((a, b) => a.name.localeCompare(b.name));
-  }, [students, batchFilter, studentFilter]);
+  }, [students, batchFilter, studentFilter, activeRange.startDate, activeRange.endDate]);
 
   const studentIds = useMemo(() => scopedStudents.map((s) => s.id), [scopedStudents]);
 
+  const studentBatchMap = useMemo(
+    () => new Map(students.map((s) => [s.id, s.batchId])),
+    [students],
+  );
+
   const overallStats = useMemo(
-    () => getOverallStats(scopedRecords, studentIds, activeRange),
-    [scopedRecords, studentIds, activeRange],
+    () => getOverallStats(scopedRecords, studentIds, activeRange, holidays),
+    [scopedRecords, studentIds, activeRange, holidays],
   );
 
   const lowAttendanceList = useMemo(
-    () => getLowAttendanceStudents(scopedStudents, scopedRecords, threshold, activeRange),
-    [scopedStudents, scopedRecords, threshold, activeRange],
+    () =>
+      getLowAttendanceStudents(scopedStudents, scopedRecords, threshold, activeRange, holidays),
+    [scopedStudents, scopedRecords, threshold, activeRange, holidays],
   );
 
   const selectedBatchStats = useMemo(
     () =>
-      batchFilter === 'all' ? null : getBatchStats(batchFilter, scopedRecords, activeRange),
-    [batchFilter, scopedRecords, activeRange],
+      batchFilter === 'all'
+        ? null
+        : getBatchStats(batchFilter, scopedRecords, activeRange, holidays),
+    [batchFilter, scopedRecords, activeRange, holidays],
   );
 
   const matrix = useMemo(
-    () => getMonthMatrix(studentIds, scopedRecords, year, month),
-    [studentIds, scopedRecords, year, month],
+    () => getMonthMatrix(studentIds, scopedRecords, year, month, holidays, studentBatchMap),
+    [studentIds, scopedRecords, year, month, holidays, studentBatchMap],
   );
 
   const detailStudent = useMemo(
@@ -98,20 +110,26 @@ export function RecordsPage({
   );
 
   const detailStats = useMemo(
-    () => (detailStudent ? getStudentStats(detailStudent.id, records, activeRange) : null),
-    [detailStudent, records, activeRange],
+    () =>
+      detailStudent
+        ? getStudentStats(detailStudent.id, records, activeRange, holidays, detailStudent)
+        : null,
+    [detailStudent, records, activeRange, holidays],
   );
 
   const detailAbsentDates = useMemo(
-    () => (detailStudent ? getStudentAbsentDates(detailStudent.id, records, activeRange) : []),
-    [detailStudent, records, activeRange],
+    () =>
+      detailStudent
+        ? getStudentAbsentDates(detailStudent.id, records, activeRange, holidays)
+        : [],
+    [detailStudent, records, activeRange, holidays],
   );
 
   const batchMap = useMemo(() => new Map(batches.map((b) => [b.id, b.name])), [batches]);
 
   if (batches.length === 0) {
     return (
-      <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 text-center">
+      <section className="glass rounded-2xl p-6 text-center">
         <p className="text-sm font-medium text-[var(--text-primary)]">No batches yet</p>
         <p className="mt-1 text-xs text-[var(--text-secondary)]">
           Create a batch and add students to start tracking attendance records.
@@ -129,7 +147,7 @@ export function RecordsPage({
 
   if (records.length === 0) {
     return (
-      <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 text-center">
+      <section className="glass rounded-2xl p-6 text-center">
         <p className="text-sm font-medium text-[var(--text-primary)]">No attendance records yet</p>
         <p className="mt-1 text-xs text-[var(--text-secondary)]">
           Mark your first class session to see percentages, monthly grids, and exports here.
@@ -149,21 +167,21 @@ export function RecordsPage({
     <div className="space-y-5">
       {/* Top Summary Cards */}
       <section className="grid grid-cols-3 gap-2.5">
-        <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3.5">
+        <div className="glass rounded-2xl p-3.5">
           <p className="text-xs text-[var(--text-secondary)]">Overall %</p>
           <p className="mt-1 text-xl font-semibold text-[var(--text-primary)] tabular-nums">
             {overallStats.percentage === null ? 'N/A' : `${overallStats.percentage}%`}
           </p>
         </div>
 
-        <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3.5">
+        <div className="glass rounded-2xl p-3.5">
           <p className="text-xs text-[var(--text-secondary)]">Classes marked</p>
           <p className="mt-1 text-xl font-semibold text-[var(--text-primary)] tabular-nums">
             {overallStats.totalClassesMarked}
           </p>
         </div>
 
-        <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3.5">
+        <div className="glass rounded-2xl p-3.5">
           <p className="text-xs text-[var(--text-secondary)]">Below {threshold}%</p>
           <p
             className={`mt-1 text-xl font-semibold tabular-nums ${
@@ -178,7 +196,7 @@ export function RecordsPage({
       </section>
 
       {/* Filters */}
-      <section className="space-y-3 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
+      <section className="glass space-y-3 rounded-2xl p-4">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-sm font-semibold text-[var(--text-primary)]">Filters</h2>
           <button
@@ -297,7 +315,7 @@ export function RecordsPage({
             No students in this filter.
           </div>
         ) : (
-          <div className="flex overflow-hidden rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs">
+          <div className="surface-row flex overflow-hidden rounded-2xl border text-xs">
             {/* Fixed Student Name Column (outside horizontal scroll so it never disappears on mobile) */}
             <div className="w-[128px] shrink-0 border-r border-[var(--border-hairline)] sm:w-[152px]">
               <div className="flex h-10 items-center border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3 font-semibold text-[var(--text-primary)]">
@@ -337,7 +355,13 @@ export function RecordsPage({
                 </div>
 
                 {scopedStudents.map((student) => {
-                  const stats = getStudentStats(student.id, scopedRecords, activeRange);
+                  const stats = getStudentStats(
+                    student.id,
+                    scopedRecords,
+                    activeRange,
+                    holidays,
+                    student,
+                  );
                   const isLow = stats.percentage !== null && stats.percentage < threshold;
                   const row = matrix.rows[student.id] ?? {};
                   return (
@@ -363,7 +387,9 @@ export function RecordsPage({
                             ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300'
                             : cell === 'A'
                               ? 'bg-red-100 text-red-800 dark:bg-red-950/70 dark:text-red-300'
-                              : 'text-[var(--text-secondary)]';
+                              : cell === 'H'
+                                ? 'bg-slate-200 text-slate-700 dark:bg-slate-700/70 dark:text-slate-300'
+                                : 'text-[var(--text-secondary)]';
                         return (
                           <div key={day} className="flex w-8 shrink-0 justify-center tabular-nums">
                             <span
@@ -384,7 +410,7 @@ export function RecordsPage({
       </section>
 
       {/* Low Attendance List & Threshold Setting */}
-      <section className="space-y-3 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
+      <section className="glass space-y-3 rounded-2xl p-4">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400" />
@@ -452,7 +478,7 @@ export function RecordsPage({
             aria-labelledby="student-detail-title"
             className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-3 pb-[max(72px,env(safe-area-inset-bottom))] sm:p-4"
           >
-            <div className="w-full max-w-md rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 shadow-xl">
+            <div className="glass-strong w-full max-w-md rounded-2xl p-5">
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <h3 id="student-detail-title" className="text-base font-semibold text-[var(--text-primary)]">
