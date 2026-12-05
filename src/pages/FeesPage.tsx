@@ -1,17 +1,29 @@
 import { ArrowLeft, CheckCircle2, Clock, Download } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { DatePickerField } from '../components/DatePickerField';
 import { MonthPickerField } from '../components/MonthPickerField';
-import type { Batch, FeeStatus, MonthlyFeeDoc, Student, StudentFeeEntry } from '../types/attendance';
+import type {
+  AttendanceRecord,
+  Batch,
+  FeeStatus,
+  MonthlyFeeDoc,
+  Student,
+  StudentFeeEntry,
+} from '../types/attendance';
 import { getCurrentMonthValue, getTodayIsoDate } from '../utils/dateUtils';
-import { buildFeesCsv, type FeeRow, getFeeTotals, resolveMonthFeeRows } from '../utils/feeUtils';
-import { triggerBlobDownload } from '../utils/registerExcel';
+import { type FeeRow, getFeeTotals, resolveMonthFeeRows } from '../utils/feeUtils';
+
+const FeesExportModal = lazy(() =>
+  import('../components/FeesExportModal').then((m) => ({ default: m.FeesExportModal })),
+);
 
 interface FeesPageProps {
   batches: Batch[];
   students: Student[];
+  records: AttendanceRecord[];
   feeDocsByMonth: Record<string, MonthlyFeeDoc>;
   onLoadMonthFees: (month: string) => Promise<void>;
+  onEnsureMonthsLoaded: (months: string[]) => Promise<Record<string, MonthlyFeeDoc>>;
   onSaveFeeEntry: (month: string, studentId: string, entry: StudentFeeEntry) => Promise<void>;
   onBack: () => void;
 }
@@ -21,8 +33,10 @@ type FeeFilter = 'all' | 'unpaid' | 'paid';
 export function FeesPage({
   batches,
   students,
+  records,
   feeDocsByMonth,
   onLoadMonthFees,
+  onEnsureMonthsLoaded,
   onSaveFeeEntry,
   onBack,
 }: FeesPageProps) {
@@ -30,6 +44,7 @@ export function FeesPage({
   const [filter, setFilter] = useState<FeeFilter>('all');
   const [savingStudentId, setSavingStudentId] = useState<string | null>(null);
   const [amountDrafts, setAmountDrafts] = useState<Record<string, string>>({});
+  const [isExportOpen, setIsExportOpen] = useState(false);
 
   const loadedDoc = feeDocsByMonth[month];
   const loadingMonth = !loadedDoc;
@@ -85,12 +100,6 @@ export function FeesPage({
     }
   };
 
-  const handleExportCsv = () => {
-    const csv = buildFeesCsv(rows, month);
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
-    triggerBlobDownload(`ClassLedger_Fees_${month}.csv`, blob);
-  };
-
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-2">
@@ -108,12 +117,11 @@ export function FeesPage({
 
         <button
           type="button"
-          onClick={handleExportCsv}
-          disabled={rows.length === 0}
-          className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs font-semibold text-[var(--text-primary)] disabled:opacity-50"
+          onClick={() => setIsExportOpen(true)}
+          className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs font-semibold text-[var(--text-primary)]"
         >
           <Download className="h-3.5 w-3.5 text-blue-700 dark:text-blue-400" />
-          <span>Export fees (CSV)</span>
+          <span>Export fees</span>
         </button>
       </div>
 
@@ -293,6 +301,20 @@ export function FeesPage({
             </section>
           ))}
         </div>
+      )}
+
+      {isExportOpen && (
+        <Suspense fallback={null}>
+          <FeesExportModal
+            isOpen={isExportOpen}
+            onClose={() => setIsExportOpen(false)}
+            batches={batches}
+            students={students}
+            records={records}
+            feeDocsByMonth={feeDocsByMonth}
+            onEnsureMonthsLoaded={onEnsureMonthsLoaded}
+          />
+        </Suspense>
       )}
     </div>
   );

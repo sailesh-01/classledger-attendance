@@ -265,6 +265,22 @@ export function App() {
     setFeeDocsByMonth((prev) => ({ ...prev, [month]: doc }));
   }, []);
 
+  const handleEnsureFeeMonthsLoaded = useCallback(
+    async (months: string[]): Promise<Record<string, MonthlyFeeDoc>> => {
+      const missing = months.filter((m) => !feeDocsByMonth[m]);
+      if (missing.length === 0) return feeDocsByMonth;
+
+      const fetched = await Promise.all(missing.map((m) => getMonthFees(m)));
+      const added: Record<string, MonthlyFeeDoc> = {};
+      for (const doc of fetched) {
+        added[doc.month] = doc;
+      }
+      setFeeDocsByMonth((prev) => ({ ...prev, ...added }));
+      return { ...feeDocsByMonth, ...added };
+    },
+    [feeDocsByMonth],
+  );
+
   const handleSaveFeeEntry = useCallback(
     (month: string, studentId: string, entry: StudentFeeEntry) =>
       runMutation(async () => {
@@ -584,8 +600,10 @@ export function App() {
                   <FeesPage
                     batches={batches}
                     students={students}
+                    records={attendance.records}
                     feeDocsByMonth={feeDocsByMonth}
                     onLoadMonthFees={handleLoadMonthFees}
+                    onEnsureMonthsLoaded={handleEnsureFeeMonthsLoaded}
                     onSaveFeeEntry={handleSaveFeeEntry}
                     onBack={() => navigate('dashboard')}
                   />
