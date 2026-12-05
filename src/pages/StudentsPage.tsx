@@ -13,6 +13,7 @@ import { DatePickerField } from '../components/DatePickerField';
 import { ModalPortal } from '../components/ModalPortal';
 import { MAX_REMARKS_LENGTH } from '../storage/db';
 import type { Batch, Student } from '../types/attendance';
+import { compareStudents } from '../utils/classOrder';
 import { getTodayIsoDate } from '../utils/dateUtils';
 import { type StudentFormErrors, validateStudentForm } from '../utils/validation';
 
@@ -84,6 +85,7 @@ export function StudentsPage({
   const [archiveDate, setArchiveDate] = useState<string>(() => getTodayIsoDate());
   const [confirmPermanentDelete, setConfirmPermanentDelete] = useState<Student | null>(null);
 
+  const batchObjMap = useMemo(() => new Map(batches.map((b) => [b.id, b])), [batches]);
   const batchMap = useMemo(() => new Map(batches.map((b) => [b.id, b.name])), [batches]);
   const activeCount = useMemo(() => students.filter((s) => !s.archived).length, [students]);
   const archivedCount = students.length - activeCount;
@@ -94,8 +96,8 @@ export function StudentsPage({
       .filter((s) => (showArchived ? Boolean(s.archived) : !s.archived))
       .filter((s) => (batchFilter === 'all' ? true : s.batchId === batchFilter))
       .filter((s) => (!q ? true : s.name.toLowerCase().includes(q)))
-      .sort((a, b) => a.name.localeCompare(b.name));
-  }, [students, showArchived, batchFilter, searchQuery]);
+      .sort((a, b) => compareStudents(a, b, batchObjMap));
+  }, [students, showArchived, batchFilter, searchQuery, batchObjMap]);
 
   const openNewForm = () => {
     setEditingId(null);

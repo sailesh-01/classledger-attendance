@@ -81,6 +81,7 @@ export function DashboardPage({
     threshold,
     undefined,
     holidays,
+    batches,
   ).slice(0, 3);
   const batchMap = new Map(batches.map((b) => [b.id, b.name]));
 

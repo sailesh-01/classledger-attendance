@@ -1,4 +1,5 @@
 import type { AttendanceRecord, Batch, MonthlyFeeDoc, Student } from '../types/attendance';
+import { compareClasses, compareStudentNames } from './classOrder';
 
 export const SHORT_MONTHS = [
   'Jan',
@@ -48,10 +49,6 @@ export interface FeeRegisterYearPage {
   grandTotalPaid: number;
   grandTotalDue: number;
   studentsWithoutFeeCount: number;
-}
-
-function naturalCompare(a: string, b: string): number {
-  return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
 }
 
 function getStudentStartMonth(
@@ -145,24 +142,29 @@ export function buildFeeRegisterPages(options: {
   const allMonths = enumerateFeeMonths(startMonth, endMonth);
   if (allMonths.length === 0) return [];
 
-  const batchMap = new Map(batches.map((b) => [b.id, b.name]));
-  const selectedBatchName = batchId === 'all' ? 'All Classes' : (batchMap.get(batchId) ?? 'Class');
+  const batchMap = new Map(batches.map((b) => [b.id, b]));
+  const selectedBatchName =
+    batchId === 'all' ? 'All Classes' : (batchMap.get(batchId)?.name ?? 'Class');
 
   const scopedStudents = students
     .filter((s) => (batchId === 'all' ? true : s.batchId === batchId))
-    .map((student) => ({
-      student,
-      className: batchMap.get(student.batchId) ?? 'Unassigned',
-      startMonth: getStudentStartMonth(student, records, feeDocsByMonth),
-      endMonth:
-        student.archived && student.archivedAt && /^\d{4}-\d{2}/.test(student.archivedAt)
-          ? student.archivedAt.slice(0, 7)
-          : null,
-    }))
+    .map((student) => {
+      const batch = batchMap.get(student.batchId);
+      return {
+        student,
+        batch: batch ?? { name: 'Unassigned', timing: '' },
+        className: batch?.name ?? 'Unassigned',
+        startMonth: getStudentStartMonth(student, records, feeDocsByMonth),
+        endMonth:
+          student.archived && student.archivedAt && /^\d{4}-\d{2}/.test(student.archivedAt)
+            ? student.archivedAt.slice(0, 7)
+            : null,
+      };
+    })
     .sort((a, b) => {
-      const classCmp = naturalCompare(a.className, b.className);
+      const classCmp = compareClasses(a.batch, b.batch);
       if (classCmp !== 0) return classCmp;
-      return a.student.name.localeCompare(b.student.name);
+      return compareStudentNames(a.student.name, b.student.name);
     });
 
   const years = Array.from(new Set(allMonths.map((m) => Number(m.slice(0, 4))))).sort(

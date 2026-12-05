@@ -1,4 +1,5 @@
 import type { AttendanceRecord, Batch, Holiday, Student, Weekday } from '../types/attendance';
+import { compareClasses, compareStudentNames, compareStudents } from './classOrder';
 import {
   getHolidayForBatchDate,
   isStudentActiveInRange,
@@ -97,10 +98,12 @@ export function buildRegisterPages(options: {
   const months = enumerateMonths(startDate, endDate);
   const pages: RegisterPage[] = [];
 
-  for (const batch of batches) {
+  const sortedBatches = [...batches].sort(compareClasses);
+
+  for (const batch of sortedBatches) {
     const allBatchStudents = students
       .filter((s) => s.batchId === batch.id)
-      .sort((a, b) => a.name.localeCompare(b.name));
+      .sort((a, b) => compareStudentNames(a.name, b.name));
 
     const batchRecordsByDate = new Map<string, AttendanceRecord>();
     for (const rec of records) {
@@ -246,16 +249,7 @@ export function buildCombinedRegisterPages(options: {
   const batchMap = new Map(batches.map((b) => [b.id, b]));
   const sortedAllStudents = [...students]
     .filter((s) => batchMap.has(s.batchId))
-    .sort((a, b) => {
-      const classA = batchMap.get(a.batchId)?.name ?? '';
-      const classB = batchMap.get(b.batchId)?.name ?? '';
-      const classDiff = classA.localeCompare(classB, undefined, {
-        numeric: true,
-        sensitivity: 'base',
-      });
-      if (classDiff !== 0) return classDiff;
-      return a.name.localeCompare(b.name);
-    });
+    .sort((a, b) => compareStudents(a, b, batchMap));
 
   const recordByBatchDate = new Map<string, AttendanceRecord>();
   for (const rec of records) {

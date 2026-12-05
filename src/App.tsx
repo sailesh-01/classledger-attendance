@@ -51,6 +51,7 @@ import type {
   ThemeMode,
   Weekday,
 } from './types/attendance';
+import { compareClasses } from './utils/classOrder';
 import { getCurrentMonthValue } from './utils/dateUtils';
 
 const FeesPage = lazy(() =>
@@ -132,7 +133,7 @@ export function App() {
         getMonthFees(currentMonth),
         reloadRecords(),
       ]);
-      setBatches(nextBatches);
+      setBatches([...nextBatches].sort(compareClasses));
       setStudents(nextStudents);
       setHolidays(nextHolidays);
       setFeeDocsByMonth((prev) => ({ ...prev, [currentMonth]: nextCurrentFees }));
@@ -190,7 +191,7 @@ export function App() {
 
   const refreshBatchesAndStudents = async () => {
     const [nextBatches, nextStudents] = await Promise.all([getBatches(), getStudents()]);
-    setBatches(nextBatches);
+    setBatches([...nextBatches].sort(compareClasses));
     setStudents(nextStudents);
   };
 

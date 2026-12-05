@@ -1,4 +1,5 @@
 import type { Student } from '../types/attendance';
+import { compareClasses, compareStudentNames } from './classOrder';
 
 export interface SearchStudentResult {
   student: Student;
@@ -32,7 +33,14 @@ export function searchStudentsClient(
   });
 
   return filtered
-    .sort((a, b) => a.name.localeCompare(b.name))
+    .sort((a, b) => {
+      const classDiff = compareClasses(
+        { name: batchMap.get(a.batchId) ?? '' },
+        { name: batchMap.get(b.batchId) ?? '' },
+      );
+      if (classDiff !== 0) return classDiff;
+      return compareStudentNames(a.name, b.name);
+    })
     .slice(0, limit)
     .map((student) => ({
       student,

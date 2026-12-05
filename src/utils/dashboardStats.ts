@@ -1,4 +1,5 @@
 import type { AttendanceRecord, Batch, Holiday, Student } from '../types/attendance';
+import { compareClasses, compareStudentNames } from './classOrder';
 import { getHolidayForBatchDate } from './studentFilters';
 
 const LAST_BACKUP_KEY = 'classledger_last_backup_v1';
@@ -81,9 +82,7 @@ export function getAbsentTodayGrouped(
     if (r.date === todayIso) byBatch.set(r.batchId, r);
   }
 
-  const sortedBatches = [...batches].sort((a, b) =>
-    a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }),
-  );
+  const sortedBatches = [...batches].sort(compareClasses);
 
   const groups: AbsentBatchGroup[] = [];
   for (const batch of sortedBatches) {
@@ -92,7 +91,7 @@ export function getAbsentTodayGrouped(
     if (!rec) continue;
     const absentStudents = students
       .filter((s) => !s.archived && s.batchId === batch.id && rec.entries[s.id] === 'absent')
-      .sort((a, b) => a.name.localeCompare(b.name));
+      .sort((a, b) => compareStudentNames(a.name, b.name));
     if (absentStudents.length > 0) {
       groups.push({ batch, students: absentStudents });
     }
@@ -149,9 +148,15 @@ export function getConsecutiveAbsences(
     }
   }
 
+  const batchObjMap = new Map(batches.map((b) => [b.id, b]));
   return items.sort((a, b) => {
     if (b.streakDays !== a.streakDays) return b.streakDays - a.streakDays;
-    return a.student.name.localeCompare(b.student.name);
+    const classDiff = compareClasses(
+      batchObjMap.get(a.student.batchId) ?? { name: a.batchName },
+      batchObjMap.get(b.student.batchId) ?? { name: b.batchName },
+    );
+    if (classDiff !== 0) return classDiff;
+    return compareStudentNames(a.student.name, b.student.name);
   });
 }
 

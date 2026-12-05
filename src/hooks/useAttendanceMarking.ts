@@ -7,6 +7,7 @@ import type {
   Holiday,
   Student,
 } from '../types/attendance';
+import { compareStudentNames, compareStudents } from '../utils/classOrder';
 import { getTodayIsoDate, isFutureIsoDate, splitBatchesByWeekday } from '../utils/dateUtils';
 import { getHolidayForBatchDate, isStudentActiveOnDate } from '../utils/studentFilters';
 
@@ -88,6 +89,7 @@ export function useAttendanceMarking(
   }, [holidays, selectedDate, effectiveBatchId, isAllStudentsMode]);
 
   const batchStudents = useMemo(() => {
+    const batchMap = new Map(batches.map((b) => [b.id, b]));
     const list = (
       isAllStudentsMode ? students : students.filter((s) => s.batchId === effectiveBatchId)
     ).filter((s) => {
@@ -97,8 +99,12 @@ export function useAttendanceMarking(
       }
       return true;
     });
-    return [...list].sort((a, b) => a.name.localeCompare(b.name));
-  }, [students, effectiveBatchId, isAllStudentsMode, selectedDate, holidays]);
+    return [...list].sort((a, b) =>
+      isAllStudentsMode
+        ? compareStudents(a, b, batchMap)
+        : compareStudentNames(a.name, b.name),
+    );
+  }, [batches, students, effectiveBatchId, isAllStudentsMode, selectedDate, holidays]);
 
   const recordsForDateByBatch = useMemo(() => {
     const map = new Map<string, AttendanceRecord>();

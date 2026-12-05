@@ -14,6 +14,7 @@ import {
   getStudentStats,
 } from '../utils/attendanceStats';
 import { getCurrentMonthValue, getMonthDateRange } from '../utils/dateUtils';
+import { compareStudents } from '../utils/classOrder';
 import { isStudentActiveInRange } from '../utils/studentFilters';
 
 interface RecordsPageProps {
@@ -65,13 +66,15 @@ export function RecordsPage({
     [records, batchFilter],
   );
 
+  const batchObjMap = useMemo(() => new Map(batches.map((b) => [b.id, b])), [batches]);
+
   const scopedStudents = useMemo(() => {
     return students
       .filter((s) => (batchFilter === 'all' ? true : s.batchId === batchFilter))
       .filter((s) => (studentFilter === 'all' ? true : s.id === studentFilter))
       .filter((s) => isStudentActiveInRange(s, activeRange.startDate, activeRange.endDate))
-      .sort((a, b) => a.name.localeCompare(b.name));
-  }, [students, batchFilter, studentFilter, activeRange.startDate, activeRange.endDate]);
+      .sort((a, b) => compareStudents(a, b, batchObjMap));
+  }, [students, batchFilter, studentFilter, activeRange.startDate, activeRange.endDate, batchObjMap]);
 
   const studentIds = useMemo(() => scopedStudents.map((s) => s.id), [scopedStudents]);
 
@@ -87,8 +90,15 @@ export function RecordsPage({
 
   const lowAttendanceList = useMemo(
     () =>
-      getLowAttendanceStudents(scopedStudents, scopedRecords, threshold, activeRange, holidays),
-    [scopedStudents, scopedRecords, threshold, activeRange, holidays],
+      getLowAttendanceStudents(
+        scopedStudents,
+        scopedRecords,
+        threshold,
+        activeRange,
+        holidays,
+        batches,
+      ),
+    [scopedStudents, scopedRecords, threshold, activeRange, holidays, batches],
   );
 
   const selectedBatchStats = useMemo(
@@ -235,7 +245,7 @@ export function RecordsPage({
             <option value="all">All students</option>
             {students
               .filter((s) => (batchFilter === 'all' ? true : s.batchId === batchFilter))
-              .sort((a, b) => a.name.localeCompare(b.name))
+              .sort((a, b) => compareStudents(a, b, batchObjMap))
               .map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.name}

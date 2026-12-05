@@ -1,4 +1,5 @@
 import type { Batch, FeeStatus, MonthlyFeeDoc, Student } from '../types/attendance';
+import { compareClasses, compareStudentNames } from './classOrder';
 
 export interface FeeRow {
   student: Student;
@@ -31,7 +32,7 @@ export function resolveMonthFeeRows(
   feeDoc: MonthlyFeeDoc | undefined,
   monthKey: string,
 ): FeeRow[] {
-  const batchMap = new Map(batches.map((b) => [b.id, b.name]));
+  const batchMap = new Map(batches.map((b) => [b.id, b]));
   const entries = feeDoc?.students ?? {};
 
   return students
@@ -46,13 +47,20 @@ export function resolveMonthFeeRows(
 
       return {
         student,
-        batchName: batchMap.get(student.batchId) ?? 'Unknown class',
+        batchName: batchMap.get(student.batchId)?.name ?? 'Unknown class',
         status,
         amount,
         paidOn: status === 'paid' ? saved?.paidOn : undefined,
       };
     })
-    .sort((a, b) => a.student.name.localeCompare(b.student.name));
+    .sort((a, b) => {
+      const classDiff = compareClasses(
+        batchMap.get(a.student.batchId) ?? { name: a.batchName },
+        batchMap.get(b.student.batchId) ?? { name: b.batchName },
+      );
+      if (classDiff !== 0) return classDiff;
+      return compareStudentNames(a.student.name, b.student.name);
+    });
 }
 
 export function getFeeTotals(rows: FeeRow[]): FeeTotals {

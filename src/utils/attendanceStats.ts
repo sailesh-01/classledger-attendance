@@ -1,4 +1,5 @@
-import type { AttendanceRecord, Holiday, Student } from '../types/attendance';
+import type { AttendanceRecord, Batch, Holiday, Student } from '../types/attendance';
+import { compareClasses, compareStudentNames } from './classOrder';
 import { getHolidayForBatchDate, isStudentActiveOnDate } from './studentFilters';
 
 export interface DateRange {
@@ -136,6 +137,7 @@ export function getLowAttendanceStudents(
   threshold: number = 75,
   dateRange?: DateRange,
   holidays: Holiday[] = [],
+  batches?: Batch[],
 ): LowAttendanceItem[] {
   const result: LowAttendanceItem[] = [];
 
@@ -147,10 +149,22 @@ export function getLowAttendanceStudents(
     }
   }
 
+  const batchMap = batches ? new Map(batches.map((b) => [b.id, b])) : null;
+
   return result.sort((a, b) => {
     const pctDiff = (a.stats.percentage ?? 0) - (b.stats.percentage ?? 0);
     if (pctDiff !== 0) return pctDiff;
-    return b.stats.absentCount - a.stats.absentCount;
+    if (b.stats.absentCount !== a.stats.absentCount) {
+      return b.stats.absentCount - a.stats.absentCount;
+    }
+    if (batchMap) {
+      const classDiff = compareClasses(
+        batchMap.get(a.student.batchId) ?? { name: '' },
+        batchMap.get(b.student.batchId) ?? { name: '' },
+      );
+      if (classDiff !== 0) return classDiff;
+    }
+    return compareStudentNames(a.student.name, b.student.name);
   });
 }
 
